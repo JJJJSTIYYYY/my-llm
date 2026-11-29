@@ -434,6 +434,32 @@ class StreamState:
             [{"role": "assistant", "content": content, "protocol": self.source_protocol}]
         )
 
+    def result_snapshot(self, *, partial: bool = False) -> dict:
+        """Borrow canonical messages and indexed blocks for result conversion.
+
+        Both views share the same materialized content and retain source references
+        so codecs can preserve native item boundaries. Partial snapshots exclude
+        tool calls before materialization, without parsing unfinished arguments.
+        This internal snapshot borrows request-owned leaves; result conversion owns
+        the values delivered to the caller. Use messages() for an independent copy.
+        """
+        content = []
+        output_blocks = []
+        for block in self._blocks:
+            if partial and block.content.get("type") == "tool_use":
+                continue
+            materialized = block.materialize()
+            content.append(materialized)
+            output_blocks.append(
+                {"index": block.index, "source_ref": block.source_ref, "block": materialized}
+            )
+        return {
+            "messages": [
+                {"role": "assistant", "content": content, "protocol": self.source_protocol}
+            ],
+            "output_blocks": output_blocks,
+        }
+
     def finish(self) -> list[dict]:
         """Finalize a successfully exhausted upstream stream and release deferred events.
 
@@ -453,12 +479,7 @@ class StreamState:
         if not self.terminal:
             raise IncompleteStreamError("stream ended without its protocol's terminal event")
         # Validate every call before publishing any of them or marking success.
-        content = [block.materialize() for block in self._blocks]
-        messages = [{"role": "assistant", "content": content, "protocol": self.source_protocol}]
-        output_blocks = [
-            {"index": block.index, "source_ref": block.source_ref, "block": materialized}
-            for block, materialized in zip(self._blocks, content, strict=True)
-        ]
+        snapshot = self.result_snapshot()
         result = self._start()
         tool_index = 0
         for block in self._blocks:
@@ -471,11 +492,10 @@ class StreamState:
             {
                 "type": "finish",
                 "reason": reason,
-                "messages": messages,
-                "output_blocks": output_blocks,
+                **snapshot,
             }
         )
-        self._final_messages = messages
+        self._final_messages = snapshot["messages"]
         self.finished = True
         return result
 

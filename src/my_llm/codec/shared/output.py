@@ -107,7 +107,7 @@ def output_messages(values: list, profile: ResolvedProfile | None) -> list:
 
 
 def _output_event(event: dict, profile: ResolvedProfile) -> dict | None:
-    """Filter an event and its final snapshots, dropping unsupported block events."""
+    """Filter an event or result snapshot, dropping unsupported block events."""
     result = event
     if "block" in event:
         block = _output_block(event["block"], profile)
@@ -136,7 +136,7 @@ def _output_event(event: dict, profile: ResolvedProfile) -> dict | None:
 
 
 def _output_entry(entry: dict, profile: ResolvedProfile) -> dict | None:
-    """Filter one terminal indexed block without duplicating unchanged envelopes."""
+    """Filter one indexed block without duplicating unchanged envelopes."""
     block = _output_block(entry["block"], profile)
     if block is None:
         return None

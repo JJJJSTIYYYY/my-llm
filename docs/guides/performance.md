@@ -1,6 +1,6 @@
 # generate 性能测试
 
-[性能测试记录](../testing/performance/README.md)保存截至 2026-11-06 的历史对照与原始样本。
+[性能测试记录](../testing/performance/README.md)保存截至 2026-11-30 的对照与原始样本。
 本页按当前三协议实现描述复测方法；历史结果不能作为当前版本性能保证。
 准备阶段基准会直接调用内部 `MyCodec._prepare`，用于定位成本，不构成额外的公开业务接口。
 

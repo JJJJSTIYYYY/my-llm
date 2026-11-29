@@ -632,12 +632,13 @@ class BaseDecoder(ABC):
         return self._chunks(values, profile, **parameters)
 
     def result(
-        self, messages: list, *, final_event: dict | None = None, **parameters: Any
+        self, messages: list, *, stream_snapshot: dict | None = None, **parameters: Any
     ) -> dict | list:
         """Render the first canonical message as a completed or partial native result.
 
-        List-shaped protocols override this method. A completed response may also
-        provide its indexed final event and request-owned stream context.
+        List-shaped protocols override this method. Complete and partial responses
+        may also provide indexed blocks and request-owned stream context through
+        stream_snapshot, preserving source addresses without requiring completion.
         These messages are already validated inside the pipeline; public offline
         conversion uses messages() and retains its structural input checks.
         """

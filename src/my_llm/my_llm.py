@@ -533,7 +533,7 @@ class MyLLM:
                     input_format=profile.protocol,
                     origin_source="output",
                     semantic_profile=profile,
-                    final_event=final[-1],
+                    stream_snapshot=final[-1],
                     as_object=as_object,
                     borrow=borrow_result,
                     stream_indices=state.stream_indices,
@@ -544,12 +544,14 @@ class MyLLM:
                 self._last_usage = Usage.from_record(state.usage)
         except (GeneratorExit, CancelledError, StreamError) as exc:
             try:
+                snapshot = state.result_snapshot(partial=True)
                 partial = self._codec._result(
-                    state.messages(partial=True),
+                    snapshot["messages"],
                     target_format=stdio_protocol,
                     input_format=profile.protocol,
                     origin_source="output",
                     semantic_profile=profile,
+                    stream_snapshot=snapshot,
                     as_object=as_object,
                     stream_indices=state.stream_indices,
                     **state.metadata,

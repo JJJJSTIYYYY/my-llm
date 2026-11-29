@@ -516,9 +516,7 @@ class ResponsesDecoder(BaseDecoder):
                         "Responses cannot represent the source finish reason",
                         details={"reason": event["reason"]},
                     )
-                output = self._completed_output(
-                    event, parameters.get("source_protocol"), parameters
-                )
+                output = self._snapshot_output(event, parameters.get("source_protocol"), parameters)
                 if self._native_items(parameters):
                     represented = {
                         parameters["stream_indices"][("item", entry["source_ref"][1])]
@@ -579,13 +577,23 @@ class ResponsesDecoder(BaseDecoder):
             "output_tokens_details": {"reasoning_tokens": reasoning or 0},
         }
 
-    def result(self, messages: list, *, final_event: dict | None = None, **parameters: Any) -> list:
-        """Render completed indexed output, or canonical messages for a partial result."""
-        if final_event is None:
+    def result(
+        self, messages: list, *, stream_snapshot: dict | None = None, **parameters: Any
+    ) -> list:
+        """Preserve native stream item boundaries in complete and partial results.
+
+        Foreign partial messages use ordinary history conversion; complete snapshots
+        retain the existing indexed projection for every source protocol.
+        """
+        if stream_snapshot is None or (
+            stream_snapshot.get("type") != "finish" and not self._native_items(parameters)
+        ):
             return self._render_messages(wire_values(messages), **parameters)
-        final_event = output_chunks([final_event], parameters.pop("semantic_profile", None))[0]
+        stream_snapshot = output_chunks(
+            [stream_snapshot], parameters.pop("semantic_profile", None)
+        )[0]
         parameters.setdefault("stream_indices", {})
-        return self._completed_output(final_event, parameters.get("source_protocol"), parameters)
+        return self._snapshot_output(stream_snapshot, parameters.get("source_protocol"), parameters)
 
     def _response_envelope(self, **parameters: Any) -> dict:
         # Required native envelope defaults carry no unsupported source metadata.
@@ -634,9 +642,9 @@ class ResponsesDecoder(BaseDecoder):
             item.setdefault("status", "completed")
         return item
 
-    def _completed_output(self, event: dict, origin: str | None, parameters: dict) -> list[dict]:
-        """Render the indexed final snapshot using the addresses already emitted."""
-        entries = event.get("output_blocks", [])
+    def _snapshot_output(self, snapshot: dict, origin: str | None, parameters: dict) -> list[dict]:
+        """Render indexed blocks using source item boundaries and emitted addresses."""
+        entries = snapshot.get("output_blocks", [])
         if not self._native_items(parameters):
             result = []
             for entry in entries:

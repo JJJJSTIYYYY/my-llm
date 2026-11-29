@@ -391,12 +391,12 @@ class MyCodec:
         origin_source="output",
         input_format: Protocol | None = None,
         semantic_profile: ResolvedProfile | None = None,
-        final_event: dict | None = None,
+        stream_snapshot: dict | None = None,
         as_object: bool = False,
         borrow: bool = False,
         **parameters: Any,
     ):
-        """Render intermediate messages as one completed target-protocol result.
+        """Render intermediate messages as one completed or partial protocol result.
 
         Returns a message dictionary, or an output items list for openai_responses.
         For target_format="middleware", returns a typed AssistantMessage and requires
@@ -404,8 +404,10 @@ class MyCodec:
         Use decode when a list of converted messages is required instead.
         as_object constructs native SDK messages only after output loss handling;
         middleware results already use their typed message representation.
-        Inputs are completed, internally validated messages. borrow retains shared
-        leaves for an internal middleware draft; public results must own their leaves.
+        Inputs are internally validated messages. stream_snapshot carries canonical
+        messages and indexed blocks for complete or partial stream results, without
+        requiring a finish event. borrow retains shared leaves for an internal
+        middleware draft; public results must own their leaves.
         """
         if target_format == "middleware":
             if input_format is None:
@@ -413,7 +415,7 @@ class MyCodec:
             source = self._codec(input_format)
 
             def render():
-                """Project completed messages with output policy and the required ownership."""
+                """Project validated messages with output policy and the required ownership."""
                 values = wire_values(messages)
                 return messages_from_validated_wire(
                     output_messages(values, semantic_profile), borrow=borrow
@@ -427,7 +429,7 @@ class MyCodec:
         result = target.translate(
             lambda: target.decoder.result(
                 messages,
-                final_event=final_event,
+                stream_snapshot=stream_snapshot,
                 semantic_profile=semantic_profile,
                 **parameters,
             ),

@@ -1,5 +1,6 @@
 """Structured output through the normal codec, cache and transport pipeline."""
 
+import asyncio
 import json
 from copy import deepcopy
 from dataclasses import dataclass
@@ -11,8 +12,11 @@ from typing_extensions import TypedDict
 from my_llm import (
     AssistantMessage,
     FunctionTool,
+    IncompleteStreamError,
     MyCodec,
+    ResponseFailedError,
     SemanticLossError,
+    SemanticLossHookException,
     TextContent,
     ToolCall,
     ToolMessage,
@@ -612,7 +616,7 @@ async def test_retry_succeeds_and_sums_usage(monkeypatch, protocol, use_tools, c
 
 @pytest.mark.parametrize("use_tools", [False, True])
 @pytest.mark.parametrize("retries", [0, 2])
-async def test_retry_exhaustion_keeps_all_usage(monkeypatch, use_tools, retries):
+async def test_retry_exhaustion_does_not_publish_usage(monkeypatch, use_tools, retries):
     llm = make_llm("openai_chat", "openai_chat", tools=use_tools)
     clients = [
         FakeClient(response_events("openai_chat", tools=False, text="not JSON"))
@@ -622,9 +626,7 @@ async def test_retry_exhaustion_keeps_all_usage(monkeypatch, use_tools, retries)
     with pytest.raises(ValueError):
         await llm.generate_json(messages=inputs("openai_chat"), schema=SCHEMA, max_retries=retries)
     assert len(parameters) == retries + 1
-    assert llm.get_last_usage() == Usage(
-        input=retries + 1, output=2 * (retries + 1), total=3 * (retries + 1)
-    )
+    assert llm.get_last_usage() is None
     assert all(client.closed and client.upstream.closed for client in clients)
 
 
@@ -651,7 +653,7 @@ async def test_malformed_generated_tool_arguments_retry_with_usage(monkeypatch, 
     else:
         with pytest.raises(JSONGenerationError, match="function arguments"):
             await llm.generate_json(messages=inputs("openai_chat"), schema=SCHEMA, max_retries=1)
-    assert llm.get_last_usage() == Usage(input=2, output=4, total=6)
+    assert llm.get_last_usage() == (Usage(input=2, output=4, total=6) if succeeds else None)
 
 
 @pytest.mark.parametrize("max_retries", [-1, True, 1.5, None, "2"])
@@ -682,6 +684,146 @@ async def test_sdk_value_error_is_not_a_json_retry(monkeypatch):
         await llm.generate_json(messages=inputs("openai_chat"), schema=SCHEMA, max_retries=2)
     assert caught.value is failure and len(parameters) == 1
     assert clients[0].closed and clients[0].upstream.closed
+    assert llm.get_last_usage() is None
+
+
+@pytest.mark.parametrize("retrying", [False, True])
+@pytest.mark.parametrize("failure", ["sdk", "cancel", "provider", "incomplete", "cleanup"])
+async def test_execution_abort_clears_usage_even_after_reported_counters(
+    monkeypatch, retrying, failure
+):
+    llm = make_llm("openai_chat", "openai_chat", tools=False)
+    events = response_events("openai_chat", tools=False)
+    error = None
+    expected = RuntimeError
+    if failure == "sdk":
+        error = ValueError("SDK failed after reporting usage")
+        expected = ValueError
+    elif failure == "cancel":
+        error = asyncio.CancelledError()
+        expected = asyncio.CancelledError
+    elif failure in ("provider", "incomplete"):
+        events = [
+            chat_event(content='{"city":"上海"}'),
+            {**chat_event(usage={"total_tokens": 7}), "choices": []},
+        ]
+        expected = IncompleteStreamError
+        if failure == "provider":
+            events.append({"error": {"message": "provider failed"}})
+            expected = ResponseFailedError
+    client = FakeClient(events, failure=error)
+    if failure == "cleanup":
+        close_client = client.close
+
+        async def fail_cleanup():
+            await close_client()
+            raise RuntimeError("client cleanup failed")
+
+        monkeypatch.setattr(client, "close", fail_cleanup)
+    clients = (
+        [FakeClient(response_events("openai_chat", tools=False, text="not JSON")), client]
+        if retrying
+        else [client]
+    )
+    parameters = install_attempts(monkeypatch, llm, clients)
+    with pytest.raises(expected) as caught:
+        await llm.generate_json(messages=inputs("openai_chat"), schema=SCHEMA, max_retries=2)
+    if error is not None:
+        assert caught.value is error
+    assert len(parameters) == len(clients)
+    assert llm.get_last_usage() is None
+    assert all(attempt.closed and attempt.upstream.closed for attempt in clients)
+
+
+@pytest.mark.parametrize("retrying", [False, True])
+@pytest.mark.parametrize("hook_error", [None, ValueError, LookupError])
+async def test_final_output_failures_clear_usage_without_json_retries(
+    monkeypatch, retrying, hook_error
+):
+    llm = make_llm("openai_chat", "anthropic", tools=False)
+    events = response_events("openai_chat", tools=False)
+    events.insert(0, chat_event(reasoning="fixture reasoning"))
+    clients = (
+        [FakeClient(response_events("openai_chat", tools=False, text="not JSON"))]
+        if retrying
+        else []
+    )
+    clients.append(FakeClient(events))
+    parameters = install_attempts(monkeypatch, llm, clients)
+    original = hook_error("final output hook failed") if hook_error is not None else None
+    observed = []
+
+    def fail_hook(draft, losses, context):
+        assert context.stage == "result"
+        assert llm.get_last_usage() is None
+        observed.append(draft)
+        raise original
+
+    if original is not None:
+        llm.set_semantic_loss_policy(
+            semantic_loss_protocol="hook", output_semantic_loss_hook=fail_hook
+        )
+    expected = SemanticLossHookException if original is not None else SemanticLossError
+    with pytest.raises(expected) as caught:
+        await llm.generate_json(messages=inputs("anthropic"), schema=SCHEMA, max_retries=2)
+    if original is not None:
+        assert caught.value.__cause__ is original
+        assert len(observed) == 1
+    assert len(parameters) == len(clients)
+    assert llm.get_last_usage() is None
+    assert all(client.closed and client.upstream.closed for client in clients)
+
+
+async def test_retry_preparation_hook_failure_does_not_publish_attempt_usage(monkeypatch):
+    llm = make_llm("openai_chat", "openai_chat", tools=False)
+    clients = [FakeClient(response_events("openai_chat", tools=False, text="not JSON"))]
+    parameters = install_attempts(monkeypatch, llm, clients)
+    calls = 0
+    original = ValueError("retry input hook failed")
+
+    def input_hook(draft, losses, context):
+        nonlocal calls
+        assert llm.get_last_usage() is None
+        calls += 1
+        if calls == 2:
+            raise original
+
+    llm.set_semantic_loss_policy(semantic_loss_protocol="hook", input_semantic_loss_hook=input_hook)
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Which city?"},
+                {"type": "image_url", "image_url": {"url": "https://example.com/fixture.png"}},
+            ],
+        }
+    ]
+    with pytest.raises(SemanticLossHookException) as caught:
+        await llm.generate_json(messages=messages, schema=SCHEMA, max_retries=2)
+    assert caught.value.__cause__ is original
+    assert calls == 2 and len(parameters) == 1
+    assert len(llm.get_last_json_failures()) == 1
+    assert llm.get_last_usage() is None
+
+
+@pytest.mark.parametrize("invalid", ["schema", "input", "max_retries"])
+async def test_initial_preparation_failure_clears_previous_usage(monkeypatch, invalid):
+    llm = make_llm("openai_chat", "openai_chat", tools=False)
+    clients = [FakeClient(response_events("openai_chat", tools=False))]
+    parameters = install_attempts(monkeypatch, llm, clients)
+    first = await llm.generate(messages=inputs("openai_chat"), stream=True)
+    async with first:
+        async for _ in first:
+            pass
+    previous = llm.get_last_usage()
+    assert previous is not None
+    with pytest.raises(ValueError):
+        await llm.generate_json(
+            messages=[] if invalid == "input" else inputs("openai_chat"),
+            schema={"type": "array"} if invalid == "schema" else SCHEMA,
+            max_retries=-1 if invalid == "max_retries" else 0,
+        )
+    assert len(parameters) == 1
     assert llm.get_last_usage() is None
 
 

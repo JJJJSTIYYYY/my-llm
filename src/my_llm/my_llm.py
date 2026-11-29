@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from asyncio import CancelledError
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import AsyncExitStack, aclosing
 from copy import deepcopy
@@ -262,10 +263,12 @@ class MyLLM:
     def get_last_usage(self) -> Usage | None:
         """Return independent counters from the last stream or JSON generation.
 
-        generate_json sums reported counters across its initial attempt and retries,
-        including failed JSON outputs. Unreported fields remain None. Ordinary
-        generate(stream=False) does not expose usage. A regular stream must finish
-        successfully before replacing the previous record.
+        Each generate or generate_json call clears the previous record when it
+        starts. Only successful stream exhaustion or a successful JSON result
+        publishes usage. JSON retries accumulate reported counters locally until
+        success; failures, cancellation and early close publish nothing. Ordinary
+        generate(stream=False) does not expose usage. Unreported fields remain None.
+        This is an instance-level record; concurrent calls share it.
         """
         return replace(self._last_usage) if self._last_usage is not None else None
 
@@ -347,6 +350,8 @@ class MyLLM:
             ConfigurationError: A generation option is invalid or conflicts.
             SemanticLossError: A supported value or requested control is unsupported
                 by the target and the active loss policy is "raise".
+            SemanticLossHookException: An application semantic-loss hook fails;
+                the original failure is retained as __cause__.
             StreamError: The response fails or ends without a valid completion.
 
         SDK errors retain their original types. Input messages and mutable options
@@ -370,6 +375,7 @@ class MyLLM:
         consumes and closes that same stream here before returning its final result.
         """
 
+        self._last_usage = None
         inputs = dict(
             messages=messages,
             stream=stream,
@@ -488,7 +494,11 @@ class MyLLM:
         Publish result and usage after upstream cleanup succeeds. StreamError gains
         a rendered partial message when possible; rendering failures become notes
         on the original error. Transport/SDK failures retain their types. Closing
-        this generator exits the response context and closes its SDK client.
+        or cancelling this generator exits the response context, closes its SDK
+        client and publishes accumulated content with all tool calls omitted.
+        Cancellation propagates after partial-result conversion; a conversion or
+        hook error replaces it. Only successful streaming completion publishes
+        the request's usage; other exits leave the instance's usage record alone.
         """
         profile = self.resolved_profile
         streaming = prepared["local"]["stream"]
@@ -514,6 +524,9 @@ class MyLLM:
                         for output in self._render(emitted, state, stdio_protocol):
                             yield output
                 final = state.finish()
+                if streaming:
+                    for output in self._render(final, state, stdio_protocol):
+                        yield output
                 converted = self._codec._result(
                     final[-1]["messages"],
                     target_format=stdio_protocol,
@@ -526,22 +539,32 @@ class MyLLM:
                     stream_indices=state.stream_indices,
                     **state.metadata,
                 )
-                if streaming:
-                    for output in self._render(final, state, stdio_protocol):
-                        yield output
             state.result = converted
-            self._last_usage = Usage.from_record(state.usage) if streaming else None
-        except StreamError as exc:
+            if streaming:
+                self._last_usage = Usage.from_record(state.usage)
+        except (GeneratorExit, CancelledError, StreamError) as exc:
             try:
-                exc.partial_message = self._codec._result(
+                partial = self._codec._result(
                     state.messages(partial=True),
                     target_format=stdio_protocol,
                     input_format=profile.protocol,
                     origin_source="output",
+                    semantic_profile=profile,
                     as_object=as_object,
+                    stream_indices=state.stream_indices,
+                    **state.metadata,
                 )
             except Exception as render_error:
+                if not isinstance(exc, StreamError):
+                    raise
                 exc.add_note(f"Failed to render partial_message: {render_error!r}")
+                if render_error.__cause__ is not None:
+                    exc.add_note(f"Partial-message conversion cause: {render_error.__cause__!r}")
+            else:
+                if isinstance(exc, StreamError):
+                    exc.partial_message = partial
+                else:
+                    state.result = partial
             raise
 
     async def generate_json(
@@ -617,9 +640,11 @@ class MyLLM:
             or JSON surrounded by prose; malformed parents, duplicate keys and
             non-finite numbers are rejected. No tools are executed. Output instructions
             apply only to this request and are excluded from the message cache.
-            get_last_usage() exposes the sum of reported usage across all attempts,
-            including failed JSON outputs, even when retries are exhausted. Missing
-            counters remain None; known counters are summed without inventing usage.
+            On success, get_last_usage() exposes the sum of reported usage across
+            all attempts, including failed JSON outputs before a successful retry.
+            Missing counters remain None; known counters are summed without inventing
+            usage. Usage is cleared when the call starts and is published only after
+            final output conversion succeeds; any failure leaves it unpublished.
 
         Raises:
             TypeError: schema is neither a dictionary nor a supported Python type.
@@ -630,13 +655,17 @@ class MyLLM:
                 get_last_json_failures() when a later attempt succeeds.
             ConfigurationError, MessageValidationError, SemanticLossError, StreamError:
                 As for generate. SDK errors retain their original types.
+            SemanticLossHookException: An application hook fails. Hook failures
+                retain their original cause and never trigger JSON retries.
 
         This method always collects the complete response and closes its resources.
         Capability selection uses resolved_profile.supports_function_calling; upstream
         SDK/configuration errors do not trigger JSON retries or switch generation mode.
         Each attempt owns its response and client. Schema/input errors occur before
-        retry execution and leave the previous usage record unchanged.
+        retry execution; like execution errors and retry exhaustion, they leave
+        this call's usage unpublished.
         """
+        self._last_usage = None
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
             raise ConfigurationError("max_retries must be a non-negative integer")
         tool, validator = prepare_json_tool(
@@ -683,47 +712,46 @@ class MyLLM:
             result = None
             output = None
             try:
+                result = await self._consume(prepared, state, "middleware", borrow_result=True)
+            except MessageValidationError as exc:
+                # Invalid generated tool arguments fail during response assembly.
+                error = exc
+
+            usage = Usage.from_record(state.usage)
+            if usage is not None:
+                if total_usage is None:
+                    total_usage = usage
+                else:
+                    for field in fields(Usage):
+                        value = getattr(usage, field.name)
+                        if value is not None:
+                            previous = getattr(total_usage, field.name)
+                            setattr(total_usage, field.name, (previous or 0) + value)
+
+            if result is not None:
                 try:
-                    result = await self._consume(prepared, state, "middleware", borrow_result=True)
-                except MessageValidationError as exc:
-                    # Invalid generated tool arguments fail during response assembly.
+                    output = JSONOutput.parse(result, validator, tool.name if use_tool else None)
+                except ValueError as exc:
                     error = exc
                 else:
-                    try:
-                        output = JSONOutput.parse(
-                            result, validator, tool.name if use_tool else None
+                    if output.business_calls:
+                        business_calls = output.business_calls
+                    if not output.errors:
+                        converted = self._codec._result(
+                            [output.message(result, business_calls)],
+                            target_format=self.stdio_protocol,
+                            input_format=self.resolved_profile.protocol,
+                            as_object=return_objects,
                         )
-                        if output.business_calls:
-                            business_calls = output.business_calls
-                        if not output.errors:
-                            return self._codec._result(
-                                [output.message(result, business_calls)],
-                                target_format=self.stdio_protocol,
-                                input_format=self.resolved_profile.protocol,
-                                as_object=return_objects,
-                            )
-                        error = ValueError(
-                            "generated output violates the structured-output contract"
-                        )
-                        failure = {
-                            "attempt": attempt + 1,
-                            "stage": output.stage,
-                            "errors": output.errors,
-                        }
-                    except ValueError as exc:
-                        error = exc
-            finally:
-                usage = Usage.from_record(state.usage)
-                if usage is not None:
-                    if total_usage is None:
-                        total_usage = usage
-                    else:
-                        for field in fields(Usage):
-                            value = getattr(usage, field.name)
-                            if value is not None:
-                                previous = getattr(total_usage, field.name)
-                                setattr(total_usage, field.name, (previous or 0) + value)
-                self._last_usage = total_usage
+                        self._last_usage = total_usage
+                        return converted
+                    error = ValueError("generated output violates the structured-output contract")
+                    failure = {
+                        "attempt": attempt + 1,
+                        "stage": output.stage,
+                        "errors": output.errors,
+                    }
+
             if failure is None:
                 failure = {
                     "attempt": attempt + 1,

@@ -9,7 +9,11 @@ from dataclasses import dataclass, field
 from inspect import isawaitable, iscoroutine
 from typing import TYPE_CHECKING, Literal
 
-from my_llm.basic.exceptions import ConfigurationError, SemanticLossError
+from my_llm.basic.exceptions import (
+    ConfigurationError,
+    SemanticLossError,
+    SemanticLossHookException,
+)
 
 if TYPE_CHECKING:
     from my_llm.cache.message_cache import MessageCacheBatch
@@ -207,8 +211,11 @@ class BaseSemanticLossAdaptor:
 
         Select the input or output hook from the loss group, passing the complete
         draft, collected losses and translation context. Hooks may mutate the draft
-        in place; their return values are ignored. The raising policy propagates
-        SemanticLossError, and application hook exceptions retain their own types.
+        in place; their return values are ignored. Application hook failures,
+        including BaseException subclasses, become SemanticLossHookException with
+        their original cause. The raising policy propagates SemanticLossError.
+        An awaitable returned here is rejected with ConfigurationError rather than
+        wrapped, because asynchronous hooks require the request preparation path.
         """
         result = self._invoke(error)
         if isawaitable(result):
@@ -218,10 +225,20 @@ class BaseSemanticLossAdaptor:
         return error.draft
 
     async def handle_async(self, error: SemanticLossError) -> object:
-        """Await a request hook in place; synchronous hooks keep the same contract."""
+        """Apply a request policy and await an application hook when necessary.
+
+        The hook receives the complete mutable draft, losses and context. Its
+        return value is ignored. Invocation and awaited execution failures become
+        SemanticLossHookException, retaining the original failure in __cause__.
+        This includes cancellation while waiting for an asynchronous input hook.
+        The built-in raising policy remains an unwrapped SemanticLossError.
+        """
         result = self._invoke(error)
         if isawaitable(result):
-            await result
+            try:
+                await result
+            except BaseException as exc:
+                raise SemanticLossHookException(error.draft, error.losses, error.context) from exc
         return error.draft
 
     def _invoke(self, error: SemanticLossError) -> object:
@@ -231,4 +248,9 @@ class BaseSemanticLossAdaptor:
             if error.losses.origin_source == "input"
             else self.output_semantic_loss_hook
         )
-        return hook(error.draft, error.losses, error.context)
+        if self.semantic_loss_protocol != "hook":
+            return hook(error.draft, error.losses, error.context)
+        try:
+            return hook(error.draft, error.losses, error.context)
+        except BaseException as exc:
+            raise SemanticLossHookException(error.draft, error.losses, error.context) from exc

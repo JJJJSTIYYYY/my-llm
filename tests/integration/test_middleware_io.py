@@ -218,7 +218,8 @@ async def test_early_close_and_failed_eof_do_not_publish_tools(protocol):
         )
         async with stream:
             assert (await anext(stream)).type == "start"
-        assert stream.result is None
+        assert isinstance(stream.result, AssistantMessage)
+        assert not any(isinstance(part, ToolCall) for part in stream.result.content)
         assert llm.get_last_usage() is None
     # Remove every terminal source event, leaving a truncated text/tool response.
     partial = workload.events[:-1]
@@ -244,6 +245,54 @@ async def test_early_close_and_failed_eof_do_not_publish_tools(protocol):
         assert isinstance(error.value.partial_message, AssistantMessage)
         assert not any(isinstance(part, ToolCall) for part in error.value.partial_message.content)
         assert stream.result is None
+        assert llm.get_last_usage() is None
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+async def test_early_close_preserves_typed_partial_text(protocol):
+    workload = build(protocol, protocol, SMALL, native=True)
+    provider, model = profiles(protocol)
+    with LocalSDK(protocol, wire_frames(protocol, workload.events, 37)) as sdk:
+        llm = MyLLM(provider=provider, model=model, stdio_protocol="middleware")
+        stream = await llm.generate(
+            messages=[UserMessage("user", [TextContent("hi")])], stream=True
+        )
+        async with stream:
+            async for event in stream:
+                if event.type == "delta" and event.field == "text":
+                    text = event.value
+                    break
+            else:
+                pytest.fail("stream did not produce text")
+        assert isinstance(stream.result, AssistantMessage)
+        assert (
+            "".join(part.text for part in stream.result.content if isinstance(part, TextContent))
+            == text
+        )
+        assert not any(isinstance(part, ToolCall) for part in stream.result.content)
+        assert all(body.closed for body in sdk.bodies)
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("stop_at", ["tool", "finish"])
+async def test_early_close_during_final_events_discards_typed_tool_calls(protocol, stop_at):
+    workload = build(protocol, protocol, SMALL, native=True)
+    provider, model = profiles(protocol)
+    with LocalSDK(protocol, wire_frames(protocol, workload.events, 37)) as sdk:
+        llm = MyLLM(provider=provider, model=model, stdio_protocol="middleware")
+        stream = await llm.generate(
+            messages=[UserMessage("user", [TextContent("hi")])], stream=True
+        )
+        async with stream:
+            async for event in stream:
+                if event.type == stop_at:
+                    break
+            else:
+                pytest.fail(f"stream did not produce a {stop_at} event")
+        assert isinstance(stream.result, AssistantMessage)
+        assert any(isinstance(part, TextContent) for part in stream.result.content)
+        assert not any(isinstance(part, ToolCall) for part in stream.result.content)
+        assert all(body.closed for body in sdk.bodies)
         assert llm.get_last_usage() is None
 
 
@@ -471,6 +520,7 @@ async def test_cancellation_closes_middleware_response_without_publishing_comple
         pending.cancel()
         with pytest.raises(asyncio.CancelledError):
             await pending
-        assert stream.result is None
+        assert isinstance(stream.result, AssistantMessage)
+        assert not stream.result.content
         assert llm.get_last_usage() is None
         assert sdk.bodies[-1].closed

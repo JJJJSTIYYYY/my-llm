@@ -13,6 +13,7 @@ from my_llm import (
     MyLLM,
     ReasoningContent,
     SemanticLossError,
+    SemanticLossHookException,
     TextContent,
     ToolCall,
     ToolMessage,
@@ -332,9 +333,11 @@ async def test_translation_is_cached_before_raising_adaptor_or_hook(policy):
             enable_message_cache=True,
         )
         await llm.generate(messages=[{"role": "user", "content": "first-input"}])
-        error = SemanticLossError if policy == "raise" else RuntimeError
-        with pytest.raises(error):
+        error = SemanticLossError if policy == "raise" else SemanticLossHookException
+        with pytest.raises(error) as caught:
             await llm.generate(messages=[{"role": "user", "content": "translated", "name": "n"}])
+        if policy == "hook":
+            assert isinstance(caught.value.__cause__, RuntimeError)
         await llm.generate(messages=[{"role": "user", "content": "next-input"}])
         assert len(sdk.requests) == 2
         latest = json.loads(sdk.requests[-1].content)["messages"]

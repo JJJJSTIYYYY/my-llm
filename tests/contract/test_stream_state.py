@@ -453,3 +453,62 @@ def test_unrecognized_output_item_does_not_enter_intermediate_or_native_output(c
     )
     assert "future_output" not in str(decoded)
     assert "future_1" not in str(decoded)
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("completed", [False, True])
+def test_interrupted_snapshot_discards_tools_before_and_after_completion(protocol, completed):
+    incoming = stream_events(protocol, tool=True)
+    if protocol == "openai_chat":
+        boundary = 3
+    elif protocol == "openai_responses":
+        boundary = next(
+            index
+            for index, event in enumerate(incoming)
+            if event["type"] == "response.output_item.done"
+            and event["item"]["type"] == "function_call"
+        )
+    else:
+        boundary = next(
+            index
+            for index, event in enumerate(incoming)
+            if event["type"] == "content_block_stop" and event["index"] == 1
+        )
+    codec, state = MyCodec(), StreamState("demo")
+    state.feed(codec._encode_chunks(chunks=incoming[: boundary + completed], input_format=protocol))
+    content = state.messages(partial=True)[0]["content"]
+    assert content[0]["type"] == "text"
+    assert content[0]["text"] == "Hello"
+    assert not any(block["type"] == "tool_use" for block in content)
+    if completed:
+        calls = [block for block in state.messages()[0]["content"] if block["type"] == "tool_use"]
+        assert calls[0]["id"] == "call_1"
+        assert calls[0]["input"] == {"city": "上海"}
+
+
+def test_interrupted_snapshot_discards_completed_calls_and_skips_unfinished_json():
+    incoming = stream_events("anthropic", tool=True)[:-2]
+    incoming.extend(
+        [
+            {
+                "type": "content_block_start",
+                "index": 2,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "pending",
+                    "name": "weather",
+                    "input": {},
+                },
+            },
+            {
+                "type": "content_block_delta",
+                "index": 2,
+                "delta": {"type": "input_json_delta", "partial_json": '{"city":'},
+            },
+        ]
+    )
+    state = StreamState("demo")
+    state.feed(MyCodec()._encode_chunks(chunks=incoming, input_format="anthropic"))
+    content = state.messages(partial=True)[0]["content"]
+    assert [block["type"] for block in content] == ["text"]
+    assert content[0]["text"] == "Hello"

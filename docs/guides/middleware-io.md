@@ -137,9 +137,11 @@ async with stream:
             assert isinstance(call, ToolCall)
             print(call.name, call.arguments)
 
-reply = stream.result  # 成功耗尽后为 AssistantMessage；此前或提前关闭后为 None。
+reply = stream.result  # 完整消费后为 AssistantMessage；提前关闭时的部分结果见下方链接。
 usage = llm.get_last_usage()
 ```
+
+提前关闭、未完成工具调用与输出语义损失处理遵循 [`MessageStream` 契约](../reference/api.md#messagestream)。
 
 `MessageEvent` 是累积和校验后的公开事件。`MyCodec.encode(chunks=完整原生事件列表)`
 和 `convert(..., target_format="middleware")` 返回同一公开事件结构。

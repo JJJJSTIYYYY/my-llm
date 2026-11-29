@@ -25,7 +25,8 @@ decoder 完整翻译后统一报出本批损失，请求在发送前处理，响
 
 `reasoning_enable.supports=False` 时，所有思考内容都记录为不支持的损失。
 `ReasoningContent.feedback_item` 保存原生回传值，跨协议由 decoder 丢弃并记录语义损失。
-`feedback_reasoning_item` 是输出 Parameter，选择回传值提取路径，`omit` 禁用提取。
+`feedback_reasoning_item` 是输出 Parameter，选择回传值提取路径；`omit` 的当前限制见
+[输出路径已知问题](../reviews/2026-11-29-stream-result-semantics.md#输出路径的-omit-行为保留为已知问题)。
 `should_feedback_reasoning_item` 只决定回传全部历史的回传值、工具调用消息的回传值或不回传，
 因回传策略排除的内容不记录损失；例如 `when_tool_calls` 会静默跳过没有工具调用的历史思考。
 Chat 在回传策略启用且 assistant 含工具调用时，如果缺少思考正文，补
@@ -65,6 +66,12 @@ hook 可以原地修改、抛错、
 时收到完整原生消息 / 列表，实时流的其他阶段收到本批原生事件列表。
 中间 stdio 的结果 draft 为 `AssistantMessage`，事件 draft 为 `MessageEvent` 列表。
 实时流只能基于已经收到的块作决定，不能预读未来内容。
+
+应用 hook 调用或等待时抛出的所有异常统一包装为 `SemanticLossHookException`，
+通过 `__cause__` 保留原异常，并保留本次 `.draft`、`.losses`、`.context`。
+这也包括异步 hook 收到的取消；它不会作为 JSON 输出校验失败进入重试。
+默认 `raise` 策略不经过应用 hook 包装，仍使用 `SemanticLossError`。
+同步转换接口收到异步 hook 返回的 awaitable 时，仍抛出 `ConfigurationError`。
 
 ## Chat 预设 hook
 
@@ -137,8 +144,9 @@ Chat 的相关损失项通过 `loss.target` 提供 `SemanticLossTarget`：`messa
 `origin_path` 仍指向原始输入。
 
 这些预设是显式启用的补偿行为，不会再次翻译 hook 已修改的原生 draft。
-交给 transport、交付事件以及最终结果使用该 draft；`MessageStream.result`
-重复读取返回本次最终结果本身。修改结果不影响其他调用或输入历史。
+交给 transport 和输出转换的值包含这些修改；SDK 消息输入选择 SDK 返回表示时，
+会在 hook 后构造 SDK 对象，因此结果与 hook 的字典 draft 不保证是同一对象。
+`MessageStream.result` 重复读取返回本次同一结果对象。修改结果不影响其他调用或输入历史。
 
 ## 工具与用量
 
@@ -150,8 +158,9 @@ Chat 的并行工具调用出现在一个最终 `tool_calls` 列表；Anthropic 
 
 usage 不出现在公开事件或非流式结果中。流成功结束后，`llm.get_last_usage()` 返回独立的
 `Usage`，包含 `input`、`output`、`total`、`cached`、`reasoning`；未返回的字段为 `None`，
-不推导未报告的 total。提前关闭或失败不替换上次成功记录。关闭消息缓存后的并发调用中，
-它代表最后完成的调用；每个调用仍有独立的内部累积状态。
+不推导未报告的 total。每轮生成开始时清空记录，只在成功耗尽流或最终 JSON 成功时发布用量，
+失败、取消和提前关闭均不写入。关闭的完整契约见 [`MessageStream`](../reference/api.md#messagestream)。
+关闭消息缓存后的并发调用共享此实例记录，其他成功调用可能更新它；每个调用仍有独立的内部累积状态。
 无法解析的 usage 样本返回空；非法计数、嵌套计数结构和辅助元数据不会中断有效回复。
 未知计数保持未知，不补造 token 数。元数据更新失败时整次更新丢弃，不保留部分写入。
 

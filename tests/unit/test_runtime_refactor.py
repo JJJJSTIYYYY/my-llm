@@ -185,7 +185,8 @@ async def test_missing_usage_fields_stay_empty_and_nonstream_calls_expose_no_usa
     assert llm.get_last_usage() is None
 
 
-async def test_early_close_preserves_last_completed_usage(monkeypatch):
+@pytest.mark.parametrize("close_after", ["first", "finish"])
+async def test_early_close_clears_last_completed_usage(monkeypatch, close_after):
     client = FakeClient(
         [chat_event(content="ok"), chat_event(finish="stop", usage={"total_tokens": 5})]
     )
@@ -198,11 +199,17 @@ async def test_early_close_preserves_last_completed_usage(monkeypatch):
     async with first:
         async for _ in first:
             pass
-    second = await llm.generate(messages=[{"role": "user", "content": "hi"}], stream=True)
-    await anext(second)
-    await second.aclose()
-    assert second.result is None
     assert llm.get_last_usage() == Usage(total=5)
+    second = await llm.generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+    if close_after == "first":
+        await anext(second)
+    else:
+        async for event in second:
+            if event["choices"][0]["finish_reason"] is not None:
+                break
+    await second.aclose()
+    assert second.result["content"] == "ok"
+    assert llm.get_last_usage() is None
 
 
 @pytest.mark.parametrize("stdio", ["openai_chat"])

@@ -13,6 +13,7 @@ from my_llm import (
     ProtocolMiddleWare,
     ReasoningContent,
     SemanticLossError,
+    SemanticLossHookException,
     TextContent,
     ToolMessage,
     UserMessage,
@@ -426,10 +427,12 @@ def test_hook_can_raise_and_reenter_an_independent_translation():
         assert nested["messages"][0]["content"] == "nested"
         raise LookupError("user decision")
 
-    with pytest.raises(LookupError, match="user decision"):
+    with pytest.raises(SemanticLossHookException) as caught:
         MyCodec("hook", input_semantic_loss_hook=hook).convert(
             picture_history(), input_format="anthropic", target_format="openai_chat"
         )
+    assert isinstance(caught.value.__cause__, LookupError)
+    assert str(caught.value.__cause__) == "user decision"
 
 
 @pytest.mark.parametrize("policy", ["raise", "ignore", "hook"])

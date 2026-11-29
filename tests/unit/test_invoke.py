@@ -234,7 +234,7 @@ async def test_target_finish_failure_does_not_publish_a_completed_result(monkeyp
     assert client.closed and client.upstream.closed
 
 
-async def test_early_exit_during_final_tool_frames_has_no_completed_result(monkeypatch):
+async def test_early_exit_during_final_tool_frames_discards_tool_calls(monkeypatch):
     from tests.helpers.protocols import stream_events
 
     client, _ = patch_client(monkeypatch, stream_events("openai_chat", tool=True))
@@ -252,6 +252,6 @@ async def test_early_exit_during_final_tool_frames_has_no_completed_result(monke
                 choice.get("delta", {}).get("tool_calls") for choice in event.get("choices", [])
             ):
                 break
-    assert stream.result is None
+    assert stream.result == {"role": "assistant", "content": "Hello"}
     assert client.closed and client.upstream.closed
     assert client.closed and client.upstream.closed

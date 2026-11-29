@@ -420,12 +420,11 @@ class StreamState:
         """Return an independent canonical assistant-message snapshot.
 
         Completed snapshots reuse finalized content before copying it for the
-        caller. partial=True excludes tool calls so an original stream failure is
-        not obscured by parsing unfinished argument JSON.
+        caller. partial=True excludes all tool calls when closing early or
+        reporting a stream failure, without parsing unfinished argument JSON.
         """
         if self._final_messages is not None and not partial:
             return capture(self._final_messages)
-        # Never parse unfinished tool JSON while reporting the original failure.
         content = [
             block.materialize()
             for block in self._blocks

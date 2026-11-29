@@ -52,3 +52,4 @@
 - [协议转换与公开接口审计](reviews/2026-11-22-codec-audit.md)：A01—A05 的证据、业务影响与不修复决定。
 - [空推理字符串修复记录](reviews/2026-11-06-empty-reasoning.md)：原始反馈与空文本的处理边界。
 - [文档对齐审查](reviews/2026-11-23-documentation-alignment.md)：本轮文档修正与保留的 CI 入口差异。
+- [流结果与语义损失记录](reviews/2026-11-29-stream-result-semantics.md)：用量、hook 异常、取消部分结果的修复及输出路径的已知问题。

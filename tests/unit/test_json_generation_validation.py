@@ -146,7 +146,7 @@ async def test_exhaustion_exception_contains_all_attempts_and_errors(monkeypatch
     assert [len(f["errors"]) for f in caught.value.failures] == [7, 7]
     caught.value.failures.clear()
     assert len(llm.get_last_json_failures()) == 2
-    assert llm.get_last_usage().total == 10
+    assert llm.get_last_usage() is None
 
 
 def test_combinator_branches_and_escaped_paths_are_complete():

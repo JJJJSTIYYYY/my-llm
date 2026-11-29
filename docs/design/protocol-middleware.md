@@ -122,14 +122,16 @@ Chat 请求翻译可额外关联 `SemanticLossTarget`，记录目标消息下标
 实例所有的 `BaseSemanticLossAdaptor`。默认 `raise`；`ignore` 无日志、无损失历史；
 `hook` 调用相应函数 `(draft, losses, context)`，函数返回值忽略；异步请求准备会直接等待
 异步请求 hook，离线转换和输出 hook 使用同步函数。
-hook 可任意原地编辑 draft，进入 transport 或返回用户的对象身份保持不变。
+hook 可原地编辑 draft，后续 transport 或输出转换使用这些修改；SDK 返回表示在 hook 后构造，
+因此不承诺返回对象与 hook draft 的身份相同。
 图片、思考、工具与消息名称能力由 `codec.shared.capabilities` 统一判断并记录原因，
 各协议在现有消息和内容循环内调用，损失保留原始来源信息；
 工具结果中的图片在子内容翻译时处理。`reasoning_enable.supports=False` 时所有思考内容记录为不支持的损失。
 `should_feedback_reasoning_item` 只选择 `feedback_item` 的回传范围，策略排除的历史思考不记录损失。
-输出 Parameter `feedback_reasoning_item` 选择原生回传值的提取路径，`None` 继承，`omit` 禁用提取。
+输出 Parameter `feedback_reasoning_item` 选择原生回传值的提取路径，`None` 继承；
+`omit` 的现有处理按[已知问题](../reviews/2026-11-29-stream-result-semantics.md#输出路径的-omit-行为保留为已知问题)保留。
 历史消息按轮合并和回传判断共用一次分组；输出过滤只在内容实际改变时创建容器，公开出口继续保证结果独立。
-`MessageStream.result` 返回该调用最终 draft 本身；重复读取不另做复制，也不与其他调用共享。
+`MessageStream.result` 返回该调用最终结果；重复读取不另做复制，也不与其他调用共享。
 hook 未传时为空函数，但不会改变默认的 `raise` 策略。
 
 Chat reasoning 进入 `reasoning_content`，Responses 进入 reasoning item。Anthropic 对历史思维所需签名不能伪造。工具图片只有 Responses /
@@ -155,7 +157,8 @@ transport、adaptor；注册快照不受后续注册影响。stdio / upstream �
 进程级缓存不保存消息、图片、工具参数、原始响应、损失、hook、Profile 或 SDK 客户端。
 可选消息缓存单独按实例持有已翻译历史，不改变这一进程级规则。
 SDK 客户端由每次生成调用独立持有，响应正常结束、提前关闭、异常或取消后释放。
-`get_last_usage()` 返回最后完成的流式调用的独立 usage 副本；非流式结果不携带 usage。
+`get_last_usage()` 返回实例用量记录的独立副本；成功发布及异常清理规则见
+[用量契约](../reference/api.md#语义损失与-usage)，非流式结果不携带 usage。
 
 ## 验证依据
 

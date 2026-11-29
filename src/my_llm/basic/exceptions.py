@@ -41,6 +41,46 @@ class SemanticLossError(MyLLMError):
         self.context = context
 
 
+class SemanticLossHookException(MyLLMError):
+    """An application semantic-loss hook failed during invocation or execution.
+
+    The adaptor wraps every exception from an application hook, including
+    cancellation while awaiting an input hook, and preserves the original as
+    ``__cause__``. This separates application failures from protocol conversion
+    errors and prevents hook-raised ValueError from triggering JSON retries.
+    The built-in ``raise`` policy still raises SemanticLossError directly.
+
+    Attributes:
+        draft: The same mutable translated draft supplied to the failed hook.
+            Changes made before failure remain visible; no rollback or copy occurs.
+        losses: The semantic losses supplied to the hook.
+        context: The conversion context supplied to the hook, or None.
+        __cause__: The original hook exception when raised by the adaptor. This
+            may be a BaseException such as asyncio.CancelledError, not only Exception.
+    """
+
+    def __init__(
+        self,
+        draft: object,
+        losses: "SemanticLossGroup",
+        context: "SemanticLossContext | None" = None,
+    ) -> None:
+        """Retain a failed hook's inputs without copying or revalidating them.
+
+        Args:
+            draft: The complete translated draft passed to the application hook.
+            losses: The collected semantic losses that triggered the hook.
+            context: Source/target protocol, direction and conversion stage when known.
+
+        The adaptor chains the original failure with ``raise ... from error``.
+        Constructing this exception directly does not populate ``__cause__``.
+        """
+        super().__init__("semantic-loss hook failed")
+        self.draft = draft
+        self.losses = losses
+        self.context = context
+
+
 class StreamError(MyLLMError):
     """A response failed in streaming or collected-message mode.
 

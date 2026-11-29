@@ -9,6 +9,7 @@ from my_llm import (
     AssistantMessage,
     Config,
     ReasoningContent,
+    SemanticLossHookException,
     TextContent,
     UserMessage,
 )
@@ -178,8 +179,10 @@ async def test_combined_hook_retries_after_either_cache_write_fails(monkeypatch,
     monkeypatch.setattr(MessageCacheBatch, "replace", fail_second)
     llm = configured_llm("openai_chat", "middleware", True)
     messages = reasoning_history("middleware")
-    with pytest.raises(RuntimeError, match="image cache failed"):
+    with pytest.raises(SemanticLossHookException) as caught:
         await prepare(llm, messages)
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert str(caught.value.__cause__) == "image cache failed"
     request = await prepare(llm, deepcopy(messages))
     assert_repairs(request["messages"], "always")
     assert (await prepare(llm, messages))["messages"] == request["messages"]

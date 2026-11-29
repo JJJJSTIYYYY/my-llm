@@ -32,7 +32,7 @@ from my_llm import (
     UserMessage,
     omit,
 )
-from tests.helpers.json_output import install_sdk, make_llm, response_events
+from tests.helpers.json_output import assistant_content, install_sdk, make_llm, response_events
 from tests.helpers.protocols import PROTOCOLS, chat_event
 from tests.helpers.protocols import history as protocol_history
 from tests.helpers.protocols import tools as protocol_tools
@@ -271,6 +271,81 @@ async def test_sdk_partial_message_keeps_error_type_and_closes_client(monkeypatc
     assert isinstance(caught.value.partial_message, ChatCompletionMessage)
     assert caught.value.partial_message.content == "partial"
     assert client.closed and client.upstream.closed
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("stdio", PROTOCOLS)
+@pytest.mark.parametrize("objects", [False, True])
+async def test_early_close_preserves_output_representation(monkeypatch, protocol, stdio, objects):
+    clients = install_sdk(monkeypatch, protocol, tools=False, text="partial answer")
+    llm = make_llm(protocol, stdio)
+    messages = [sdk_message(stdio)] if objects else [{"role": "user", "content": "question"}]
+    stream = await llm.generate(messages=messages, stream=True, max_tokens=512)
+    async with stream:
+        async for event in stream:
+            assert stream.result is None
+            if stdio == "openai_chat":
+                text = event["choices"][0]["delta"].get("content")
+            elif stdio == "openai_responses":
+                text = event.get("delta") if event["type"] == "response.output_text.delta" else None
+            else:
+                text = event.get("delta", {}).get("text")
+            if text:
+                break
+        else:
+            pytest.fail("stream did not produce text")
+    saved = stream.result
+    assert_answer(saved, stdio, objects=objects, text="partial answer")
+    await stream.aclose()
+    assert stream.result is saved
+    assert llm.get_last_usage() is None
+    assert clients[0].closed and clients[0].upstream.closed
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("stdio", PROTOCOLS)
+@pytest.mark.parametrize("objects", [False, True])
+@pytest.mark.parametrize("stop_at", ["tool", "finish"])
+async def test_interrupted_tools_do_not_enter_retry_history(
+    monkeypatch, protocol, stdio, objects, stop_at
+):
+    clients = install_sdk(monkeypatch, protocol, tools=True, text="answer", tool_name="weather")
+    llm = make_llm(protocol, stdio)
+    messages = [sdk_message(stdio)] if objects else [{"role": "user", "content": "question"}]
+    stream = await llm.generate(messages=messages, stream=True, max_tokens=512)
+    async with stream:
+        async for event in stream:
+            if stdio == "openai_chat":
+                choice = event["choices"][0]
+                tool = bool(choice["delta"].get("tool_calls"))
+                finish = choice["finish_reason"] is not None
+            elif stdio == "openai_responses":
+                tool = event.get("item", {}).get("type") == "function_call"
+                finish = event["type"] == "response.completed"
+            else:
+                tool = event.get("content_block", {}).get("type") == "tool_use"
+                finish = event["type"] == "message_stop"
+            reached = tool if stop_at == "tool" else finish
+            if reached:
+                break
+        else:
+            pytest.fail(f"stream did not produce a {stop_at} event")
+    assert_answer(stream.result, stdio, objects=objects)
+    assert not any(isinstance(part, ToolCall) for part in assistant_content(stream.result, stdio))
+    assert clients[0].closed and clients[0].upstream.closed
+    assert llm.get_last_usage() is None
+
+    reply = stream.result if stdio == "openai_responses" else [stream.result]
+    retried = await llm.generate(
+        messages=[*messages, *reply, {"role": "user", "content": "retry"}], max_tokens=512
+    )
+    request = clients[1].requests[0]
+    history = request["input" if protocol == "openai_responses" else "messages"]
+    encoded = MyCodec().encode(history, input_format=protocol)
+    assert not any(
+        isinstance(part, ToolCall) for message in encoded.messages for part in message.content
+    )
+    assert any(isinstance(part, ToolCall) for part in assistant_content(retried, stdio))
 
 
 @pytest.mark.parametrize("stdio", [*PROTOCOLS, "middleware"])

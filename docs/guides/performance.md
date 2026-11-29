@@ -119,7 +119,8 @@ MyLLM 构造、负载 / 响应字节准备及验证断言位于计时之外；My
 控制台给出 cold、warm 中位数、P95、CPU 中位数与串行 requests/s。
 JSON 同时保存每个样本、流句柄 / 首事件时间、实际请求 / 响应字节数、事件 / HTTP 分块数、
 负载规模、Git 版本和工作区状态、Python / 平台及各 SDK 版本。
-`MessageStream.result` 按 hook 身份约定返回最终 draft 本身。计时包含各版实际结果交付成本，
+`MessageStream.result` 重复读取不复制结果；SDK 返回表示包含在 hook 后构造对象的成本。
+计时包含各版实际结果交付成本，
 跨版本比较时需要核对返回对象的所有权及复制行为，避免将其变化归因于缓存加速。
 P95 使用 nearest-rank；requests/s 是样本数除以样本总耗时，不是并发吞吐。
 

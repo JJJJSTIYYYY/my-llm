@@ -10,6 +10,7 @@ from my_llm.basic.exceptions import (
     ResponseFailedError,
     ResponseIncompleteError,
     SemanticLossError,
+    SemanticLossHookException,
     StreamError,
     UnsupportedProviderError,
 )
@@ -93,6 +94,7 @@ __all__ = [
     "Usage",
     "Origin",
     "SemanticLossError",
+    "SemanticLossHookException",
     "SemanticLossItem",
     "SemanticLossTarget",
     "SemanticLossGroup",

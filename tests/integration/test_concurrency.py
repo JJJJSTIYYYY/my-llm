@@ -319,7 +319,8 @@ async def test_failure_cancellation_and_early_exit_do_not_affect_other_requests(
             False,
             False,
         ]
-        assert all(streams[index].result is None for index in (0, 1, 2))
+        assert all(streams[index].result["content"] for index in (0, 1))
+        assert streams[2].result is None
         for index in (3, 4):
             transport.bodies[index].resume.set()
     assert transport.peak == count

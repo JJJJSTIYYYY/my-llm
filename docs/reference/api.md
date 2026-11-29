@@ -178,10 +178,13 @@ Responses 返回 output items 列表；原生 SDK 消息输入时，返回对应
 重试助手消息与反馈均通过请求专用消息后缀注入，不进入历史缓存，原始批次不会重复追加；
 每次尝试独立创建并关闭响应和客户端。
 调用参数错误、语义损失、响应不完整及 SDK 错误遵循 `generate` 的规则，不触发这里的 JSON 重试，也不切换生成模式。
+应用 hook 的异常统一包装为 `SemanticLossHookException`，保留原异常为 `__cause__`，不触发 JSON 重试。
 
-调用 `get_last_usage()` 获取本次 `generate_json` 首次尝试及所有重试的累计 `Usage`，即使最终失败也可读取。
+每轮 `generate` / `generate_json` 开始时先将用量记录清为 `None`，包括首次输入和 Schema 准备失败的情况。
+`generate_json` 的首次尝试及所有重试在本次调用内累计 `Usage`，只在最终成功返回时通过 `get_last_usage()` 发布。
 按字段累加已报告值，没有任何尝试报告的字段保持 `None`；部分尝试缺少用量时，累计值只包含可观测的部分，
-不估算缺失用量。每次 JSON 调用重新累计，不包含上一次调用；输入准备失败则保留之前的记录。
+不估算缺失用量。JSON 校验耗尽重试、网络、响应、输出转换、hook、资源清理错误、准备失败或取消时，
+均不发布用量；成功后的累计值可以包含此前校验失败尝试的用量，不包含上一次调用。
 
 ### `MyLLM.get_last_json_failures() -> list[dict[str, Any]]`
 
@@ -212,7 +215,7 @@ async def structured(llm, messages, schema):
         failures = error.failures  # 每次尝试及其全部错误，可供应用记录
         raise
     finally:
-        usage = llm.get_last_usage()  # 包含结构校验失败尝试的用量
+        usage = llm.get_last_usage()  # 成功时包含此前重试用量；最终失败时为 None
 ```
 
 ### JSON 提示词模板设置
@@ -318,7 +321,8 @@ async def retry_unconsumed(llm):
 返回对应 `stdio_protocol` 的 SDK 对象。同一协议的字典和 SDK 对象可以同时出现在历史中；
 这不表示支持混合不同协议。`tools` 的表示不影响返回类型。
 该判定只属于本次调用：缓存开启时只看本轮新增批次，不继承旧批次的返回表示；关闭缓存时看本轮完整历史。
-流事件保持上表的格式，只有完成后的 `stream.result` 随输入表示转换；成功完成前及提前关闭后仍为 `None`。
+流事件保持上表的格式，`stream.result` 随输入表示转换；完整消费或提前关闭后的取值见下方
+[`MessageStream`](#messagestream) 契约。
 输出语义损失 hook 仍先处理原有字典草稿，之后才构建 SDK 对象。`generate_json` 遵循同一表示选择规则。
 SDK 对象仅承载现有消息字段；例如 Anthropic role/content 历史没有完整响应信封，
 构建对象时不会补造 `id`、`model` 或 `usage`，这些字段不应作为完整 API 响应信息使用。
@@ -353,12 +357,25 @@ async def print_stream(llm, prompt):
 | 接口 | 含义 |
 | --- | --- |
 | `async for event in stream` | 按所选协议产生原生事件字典或中间 `MessageEvent`；流只能消费一次，同一流不能并发消费 |
-| `stream.result` | 成功完整消费后的标准消息、items 或中间 `AssistantMessage`；此前、提前关闭或失败时为 `None`；重复读取返回本次最终 draft 本身，与其他调用隔离 |
+| `stream.result` | 完整消费后的标准消息、items 或中间 `AssistantMessage`；开始消费后提前关闭或取消时返回已累计的部分消息，丢弃全部工具调用；消费期间、未开始即关闭、其他迭代失败或部分结果转换失败时为 `None`；重复读取返回同一本次结果对象，与其他调用隔离 |
 | `await stream.aclose()` | 关闭响应及本次 SDK 客户端，返回 `None`；可在开始消费前调用，也可重复调用 |
 | `async with stream` | 离开上下文时关闭流，适用于提前退出、异常和取消 |
 
 文本和可见思考逐步输出；工具调用以完整参数提供，成功完成后才发布。
-提前退出或失败时，不能将部分文本视为完成的工具调用或成功结果。
+完整迭代结束后读取 `stream.result` 和用量；结果转换及响应和客户端清理均已成功完成。
+提前关闭或取消后可将可用的 `stream.result` 保存为对话历史，但它不代表上游成功完成；
+部分结果保留已有文本和思考，丢弃全部工具调用，包括已完整生成或已作为事件发出的调用，
+避免将中断后未执行的调用带入下一轮历史；未完成调用的参数不会被解析。
+即使已收到最终工具或结束事件，只要尚未耗尽迭代器就提前关闭，仍按此规则处理。
+完整耗尽后再关闭则保留正常结果及其工具调用。
+关闭或取消先释放响应和客户端，再按输出协议及语义损失策略转换部分结果，包含 hook 的修改；
+转换成功后，取消仍抛出 `CancelledError`。转换或 hook 失败时，`result` 保持 `None`；
+该转换异常可能覆盖原来的取消或消费循环体异常，此行为按当前决定保留。
+最终消息的转换在最终事件消费后执行，
+提前关闭时只转换不含工具调用的部分消息，避免重复执行最终结果 hook。
+每轮生成开始时 `get_last_usage()` 已清为 `None`；失败、取消和提前关闭不再写入用量，即使部分结果可用也一样。
+`StreamError.partial_message` 也经过同一 Profile 的输出过滤、stdio 转换和语义损失处理；
+转换失败时，原 `StreamError` 保留，并通过异常 note 记录转换失败。
 对可复用实例，关闭一个响应流不会关闭该实例。
 
 ## 中间协议模型
@@ -602,7 +619,9 @@ Chat 相关损失项的可选 `target: SemanticLossTarget` 提供目标 `message
 对应的中间层 `source_value`，供请求 hook 精确修复；原始来源仍由 `origin_value` / `origin_path` 表示。
 
 流事件过滤接口返回的 usage；成功结束后调用 `get_last_usage()` 获取独立的 `Usage`。
-未报告字段为 `None`，非流式结果不含 usage，普通 `generate(stream=False)` 完成后清除用量记录。
+未报告字段为 `None`，非流式结果不含 usage。每次 `generate` / `generate_json` 调用开始时清空实例用量，
+只有成功耗尽的流或最终成功的 JSON 调用才发布用量。普通 `generate(stream=False)` 不发布用量。
+失败、取消、提前关闭不再写入；并发时其他成功调用可能在此期间发布自己的用量。
 `generate_json` 通过同一接口提供各次尝试的累计用量，细节见上方结构化输出契约。
 关闭消息缓存后的并发调用中，该接口是实例级最近记录，不提供按任务分别查询；各调用模式均消费上游流。
 无法解析的 usage 样本和辅助元数据静默忽略，不影响正文生成；没有可用用量时返回空。
@@ -693,6 +712,7 @@ def translate_saved_stream(native_chunks):
 | `ConfigurationError` | `MyLLMError`、`ValueError` | 无效配置、路径或生成选项 |
 | `UnsupportedProviderError` | `ConfigurationError` | 协议不可用或不能用于生成 |
 | `SemanticLossError` | `MyLLMError` | 已支持字段无法表达或配置声明不支持；包含完整 draft、损失集合与方向上下文，由语义损失策略处理 |
+| `SemanticLossHookException` | `MyLLMError` | 应用语义损失 hook 调用或等待失败；原异常保存在 `__cause__`，不触发 JSON 重试 |
 | `MessageValidationError` | `ConfigurationError` | 输入格式、协议推断或工具调用与结果关联错误 |
 | `StreamError` | `MyLLMError` | 流式或非流式响应失败 |
 | `IncompleteStreamError` | `StreamError` | 响应未完整结束 |
@@ -703,6 +723,10 @@ def translate_saved_stream(native_chunks):
 
 - `details`：可用时为原生错误或状态信息。
 - `partial_message`：可用时为与 stdio 协议一致的部分消息或 items，不能作为成功结果使用。
+
+`SemanticLossHookException` 保留触发 hook 的 `.draft`、`.losses`、`.context`，并通过 `__cause__`
+关联原异常。应用 hook 抛出的所有异常均包装，包括在异步 hook 内收到的取消；
+默认 `raise` 策略本身仍抛出 `SemanticLossError`。同步接口误用异步 hook 仍是 `ConfigurationError`。
 
 官方 SDK 的 HTTP、认证与传输异常保留原始类型；对已关闭对象的不合法操作使用 `RuntimeError`。
 导入内置 Codec 或选择缺少对应 SDK 的上游协议时抛出 `ModuleNotFoundError`，错误信息包含所需安装项。

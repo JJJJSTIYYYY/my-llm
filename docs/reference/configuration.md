@@ -211,7 +211,8 @@ Responses 的提取上下文统一为 `{"item": native_reasoning_item}`，适用
 自定义路径可用 `$.item.encrypted_content` 等 item 内路径；事件的同级字段不在该上下文内。
 默认提取完整 item 才能原样回传，改为局部值时应由调用方确认接口是否接受。
 
-`None` 继承提取声明，`omit` 禁用提取；该字段不产生公开流式 delta。
+`None` 继承提取声明；该字段不产生公开流式 delta。`omit` 当前仍可能触发原生提取及输出语义损失，
+按用户决定保留实现，详见[已知问题](../reviews/2026-11-29-stream-result-semantics.md#输出路径的-omit-行为保留为已知问题)。
 `should_feedback_reasoning_item` 决定下一轮是否回传及回传范围，可见 `reasoning_content` 独立控制。
 
 Chat 的 reasoning_content 是兼容服务扩展；Responses 仍按标准事件类型区分文本和思考。

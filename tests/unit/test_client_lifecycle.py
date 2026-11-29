@@ -112,13 +112,14 @@ async def test_stream_owns_and_closes_request_client(sdk_factory, monkeypatch, e
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        assert stream.result["content"] == "ok"
     elif exit_mode == "complete":
         async for _ in stream:
             pass
         assert stream.result["content"] == "ok"
     else:
         await stream.aclose()
-        assert stream.result is None
+        assert stream.result["content"] == "ok"
     await stream.aclose()
     assert client.close_count == 1 and client.upstream.closed
 

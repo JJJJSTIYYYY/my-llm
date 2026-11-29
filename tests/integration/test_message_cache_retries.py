@@ -76,7 +76,10 @@ async def test_stream_retry_after_failure_cancel_or_early_close_keeps_one_batch(
     else:
         with pytest.raises(type(failure)):
             await consume(stream)
-    assert stream.result is None
+    if exit_mode in ("early", "cancel"):
+        assert stream.result["content"] == "Hello"
+    else:
+        assert stream.result is None
     assert client.streams[0].closed
     client.failure = None
     await llm.generate(messages=deepcopy(batch))

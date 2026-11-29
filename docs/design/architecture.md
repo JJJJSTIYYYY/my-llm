@@ -192,7 +192,9 @@ _request_parameters 追加协议独有控制，不重新解析生成选项。
 输入验证使用只读投影；Encoder 捕获已识别的中间值，不复制未知字段。
 Decoder.request 调用只读私有翻译钩子，将借入的中间叶交给最终 Schema 边界一次捕获；
 离线公开 messages / tools 捕获独立 payload；流事件在借入可变数据处捕获。
-MessageStream.result 返回本调用最终 draft 本身，保证 output hook 的原位对象身份；get_last_usage 返回独立副本。
+MessageStream.result 重复读取返回本调用同一结果对象；输出包含 hook 的原位修改，
+但 SDK 返回表示会在 hook 后构造，不能保证结果与 hook 的字典 draft 身份相同。
+get_last_usage 返回独立副本。
 
 根 Schema 计划委派 message_path / tool_path 叶，由 filter_messages / filter_tools 过滤一次；
 三种内置协议的消息过滤共用基类外层循环，各协议在 _filter_message 中处理一条消息。
@@ -294,7 +296,8 @@ JSON 输出处理借用本次状态已经验证的中间层草稿，不提前复
 没有可关联合成调用时使用系统反馈。缓存对相同原始批次去重，重试消息不会进入缓存。
 每次尝试使用独立 `StreamState` 与客户端。
 业务层收集 JSON Schema 的全部结构/约束错误及组合分支原因，只重试 JSON/工具/Schema 输出验证失败，按字段累加每次状态中实际报告的 `Usage`，
-通过 `get_last_usage()` 暴露，最终解析失败也保留累计值。该累计不读取实例上次用量作为输入，
+只在最终成功后通过 `get_last_usage()` 发布累计值；每轮业务调用入口先清空记录，失败不再写入。
+这包括 JSON 校验耗尽重试、首次或重试准备失败、执行错误和取消，详见 [API 契约](../reference/api.md)。该累计不读取实例上次用量作为输入，
 避免串入之前的调用或并发任务的用量。缺失值保持未知，不进行估算。
 
 Schema 验证使用运行依赖 `jsonschema`，每次调用准备一个验证器并复用于各次尝试。

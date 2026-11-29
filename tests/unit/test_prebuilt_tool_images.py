@@ -12,6 +12,7 @@ from my_llm import (
     SemanticLossContext,
     SemanticLossError,
     SemanticLossGroup,
+    SemanticLossHookException,
     SemanticLossItem,
     TextContent,
     UserMessage,
@@ -89,8 +90,10 @@ async def test_presets_retry_after_cache_extension_failure(monkeypatch, target):
 
     monkeypatch.setattr(MessageCacheBatch, "replace", fail_once)
     llm = configured_llm(target, cached=True)
-    with pytest.raises(RuntimeError, match="cache write failed"):
+    with pytest.raises(SemanticLossHookException) as caught:
         await prepare(llm, picture_history())
+    assert isinstance(caught.value.__cause__, RuntimeError)
+    assert str(caught.value.__cause__) == "cache write failed"
     request = await prepare(llm, picture_history())
     retry = await prepare(llm, picture_history())
     key = "messages"

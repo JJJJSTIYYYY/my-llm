@@ -193,7 +193,7 @@ async def test_request_hook_edits_the_same_draft_before_transport(monkeypatch):
     assert len(drafts) == 1 and client.upstream.closed
 
 
-async def test_stream_failure_after_terminal_keeps_the_last_successful_usage(monkeypatch):
+async def test_stream_failure_after_terminal_does_not_publish_reported_usage(monkeypatch):
     client = FakeClient([chat_event(content="first", finish="stop", usage={"total_tokens": 7})])
     monkeypatch.setattr(
         "my_llm.codec.openai.chat.transport.AsyncOpenAI",
@@ -214,7 +214,7 @@ async def test_stream_failure_after_terminal_keeps_the_last_successful_usage(mon
             async for _ in failed:
                 pass
     assert failed.result is None
-    assert llm.get_last_usage() == Usage(total=7)
+    assert llm.get_last_usage() is None
     assert all(response.closed for response in client.streams)
 
 

@@ -126,7 +126,10 @@ def test_stream_materialization_keeps_source_location_for_response_losses():
 
 
 @pytest.mark.parametrize("stdio", PROTOCOLS)
-async def test_stream_records_complete_usage_without_exposing_counters(monkeypatch, stdio):
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_generation_records_complete_usage_without_exposing_counters(
+    monkeypatch, stdio, streaming
+):
     usage = {
         "prompt_tokens": 11,
         "completion_tokens": 7,
@@ -148,25 +151,32 @@ async def test_stream_records_complete_usage_without_exposing_counters(monkeypat
     )["messages"]
     llm = make_llm(stdio_protocol=stdio)
     assert llm.get_last_usage() is None
-    stream = await llm.generate(messages=messages, stream=True)
-    async with stream:
-        async for event in stream:
-            assert_no_usage(event)
-            assert llm.get_last_usage() is None
+    result = await llm.generate(messages=messages, stream=streaming)
+    if streaming:
+        async with result:
+            async for event in result:
+                assert_no_usage(event)
+                assert llm.get_last_usage() is None
+        result = result.result
     assert llm.get_last_usage() == Usage(input=11, output=7, total=18, cached=3, reasoning=2)
     record = llm.get_last_usage()
     assert record is not llm.get_last_usage()
-    completed = stream.result if isinstance(stream.result, list) else [stream.result]
+    record.input = 999
+    assert llm.get_last_usage().input == 11
+    assert client.closed and client.upstream.closed
+    completed = result if isinstance(result, list) else [result]
     assert (
         MyCodec().convert(messages=completed, input_format=stdio, target_format="openai_chat")[
             "messages"
         ][0]["content"]
         == "ok"
     )
-    assert_no_usage(stream.result)
+    assert_no_usage(result)
 
 
-async def test_missing_usage_fields_stay_empty_and_nonstream_calls_expose_no_usage(monkeypatch):
+async def test_nonstream_usage_replaces_previous_counters_without_inventing_missing_fields(
+    monkeypatch,
+):
     client = FakeClient(
         [chat_event(content="ok"), chat_event(finish="stop", usage={"total_tokens": 5})]
     )
@@ -180,8 +190,12 @@ async def test_missing_usage_fields_stay_empty_and_nonstream_calls_expose_no_usa
         async for _ in stream:
             pass
     assert llm.get_last_usage() == Usage(total=5)
+    client.events = [chat_event(content="ok"), chat_event(finish="stop", usage={"total_tokens": 9})]
     result = await llm.generate(messages=[{"role": "user", "content": "hi"}])
     assert_no_usage(result)
+    assert llm.get_last_usage() == Usage(total=9)
+    client.events = [chat_event(content="ok"), chat_event(finish="stop")]
+    await llm.generate(messages=[{"role": "user", "content": "hi"}])
     assert llm.get_last_usage() is None
 
 

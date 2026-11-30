@@ -42,8 +42,8 @@ uv run --no-sync python examples/sensenova_cache_e2e.py --report /tmp/sensenova-
 | Anthropic | `usage.cache_read_input_tokens` | `input_tokens + cache_read_input_tokens + cache_creation_input_tokens` |
 
 Anthropic 合并 message_start 和 message_delta 中的 usage。字段缺失保留为 None，不当作零。
-流式额外核对 `get_last_usage().cached` 与服务端字段相等；非流式公共接口不暴露 usage，
-使用观察到的上游 usage。该观察只转发原事件，不替换响应或调整计数。
+流式与非流式均额外核对 `get_last_usage().cached` 与服务端字段相等。
+该观察只转发原事件，不替换响应或调整计数；历史结果以对应日期的验证范围为准。
 
 首轮单独记录，命中率主要统计第 2–4 轮成功且缓存字段已报告的请求：
 

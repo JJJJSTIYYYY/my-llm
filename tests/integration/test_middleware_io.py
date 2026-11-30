@@ -25,6 +25,7 @@ from my_llm import (
     TextContent,
     ToolCall,
     ToolMessage,
+    Usage,
     UserMessage,
     omit,
 )
@@ -88,9 +89,13 @@ async def test_typed_generation_skips_input_encoder_and_output_decoder(
             assert len([event for event in events if event.type == "tool"]) == SMALL.parallel_calls
             assert result.result is result.result
             result = result.result
-            assert llm.get_last_usage() is not None
-        else:
-            assert llm.get_last_usage() is None
+        assert llm.get_last_usage() == Usage(
+            input=4736 if protocol == "anthropic" else 4096,
+            output=2048,
+            total=None if protocol == "anthropic" else 6144,
+            cached=512,
+            reasoning=None if protocol == "anthropic" else 128,
+        )
         assert isinstance(result, AssistantMessage)
         # Native oracle is kept outside the bypass assertions.
         monkeypatch.undo()

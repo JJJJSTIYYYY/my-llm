@@ -155,18 +155,18 @@ async def session(upstream, stdio, key, args, row):
                         pass
                 result = result.result
             assert result is not None, "no completed result"
+            usage = llm.get_last_usage()
+            assert usage is not None, "missing public usage"
             native = transport.requests[-1]
             turn.update(
                 http_status=transport.statuses[-1],
                 prefix_equal=None if previous is None else prefix(upstream, previous, native),
                 raw_usage=transport.usage.copy(),
-                public_usage=asdict(llm.get_last_usage()) if streaming else None,
+                public_usage=asdict(usage),
             )
             incoming, cached = counters(upstream, transport.usage)
             turn.update(input_tokens=incoming, cached_tokens=cached)
-            if streaming:
-                assert llm.get_last_usage() is not None, "missing public usage"
-                assert llm.get_last_usage().cached == cached, "public cached counter differs"
+            assert usage.cached == cached, "public cached counter differs"
             if previous is not None:
                 assert turn["prefix_equal"], "HTTP history prefix changed"
                 assert previous.get("tools") == native.get("tools"), "tool declarations changed"

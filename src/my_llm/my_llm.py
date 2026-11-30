@@ -261,13 +261,14 @@ class MyLLM:
         )
 
     def get_last_usage(self) -> Usage | None:
-        """Return independent counters from the last stream or JSON generation.
+        """Return independent counters from the last successful generation.
 
         Each generate or generate_json call clears the previous record when it
-        starts. Only successful stream exhaustion or a successful JSON result
-        publishes usage. JSON retries accumulate reported counters locally until
-        success; failures, cancellation and early close publish nothing. Ordinary
-        generate(stream=False) does not expose usage. Unreported fields remain None.
+        starts. Successful non-streaming calls publish usage before returning;
+        streaming calls publish it after successful exhaustion. JSON retries
+        accumulate reported counters locally until final output conversion succeeds.
+        Failures, cancellation and early close publish nothing. Unreported fields
+        remain None; a response without reported usage leaves the record None.
         This is an instance-level record; concurrent calls share it.
         """
         return replace(self._last_usage) if self._last_usage is not None else None
@@ -373,6 +374,8 @@ class MyLLM:
         Both return modes consume an upstream SDK stream. Streaming returns after
         preparation; client creation and network I/O start on iteration. Non-streaming
         consumes and closes that same stream here before returning its final result.
+        get_last_usage() exposes reported counters after successful completion in
+        either mode. Failures, cancellation and early close publish no usage.
         """
 
         self._last_usage = None
@@ -389,9 +392,11 @@ class MyLLM:
             previous_response_id=previous_response_id,
         )
         prepared, protocol, return_objects = await self._prepare_generation(inputs)
-        return await self._consume(
-            prepared, StreamState(self.resolved_profile.model), protocol, as_object=return_objects
-        )
+        state = StreamState(self.resolved_profile.model)
+        result = await self._consume(prepared, state, protocol, as_object=return_objects)
+        if not prepared["local"]["stream"]:
+            self._last_usage = Usage.from_record(state.usage)
+        return result
 
     async def _prepare_generation(
         self,

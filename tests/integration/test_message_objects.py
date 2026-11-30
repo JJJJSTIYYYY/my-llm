@@ -29,6 +29,7 @@ from my_llm import (
     SemanticLossError,
     TextContent,
     ToolCall,
+    Usage,
     UserMessage,
     omit,
 )
@@ -106,6 +107,13 @@ async def test_representation_matrix(monkeypatch, protocol, stdio, streaming, ca
             assert result.result is result.result
             result = result.result
         assert_answer(result, stdio, objects=style != "dict" and (index == 0 or not cache))
+        assert llm.get_last_usage() == Usage(
+            input=1,
+            output=2,
+            total=None if protocol == "anthropic" else 3,
+            cached=0 if protocol == "openai_responses" else None,
+            reasoning=0 if protocol == "openai_responses" else None,
+        )
     assert messages == original
     assert len(clients) == 2 and all(c.closed and c.upstream.closed for c in clients)
     if cache:

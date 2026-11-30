@@ -622,7 +622,8 @@ Chat 相关损失项的可选 `target: SemanticLossTarget` 提供目标 `message
 
 流事件过滤接口返回的 usage；成功结束后调用 `get_last_usage()` 获取独立的 `Usage`。
 未报告字段为 `None`，非流式结果不含 usage。每次 `generate` / `generate_json` 调用开始时清空实例用量，
-只有成功耗尽的流或最终成功的 JSON 调用才发布用量。普通 `generate(stream=False)` 不发布用量。
+`generate(stream=False)` 成功返回前发布本次用量，流式调用在成功耗尽后发布；
+`generate_json` 仅在最终成功时发布累计用量。
 失败、取消、提前关闭不再写入；并发时其他成功调用可能在此期间发布自己的用量。
 `generate_json` 通过同一接口提供各次尝试的累计用量，细节见上方结构化输出契约。
 关闭消息缓存后的并发调用中，该接口是实例级最近记录，不提供按任务分别查询；各调用模式均消费上游流。

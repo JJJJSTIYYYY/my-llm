@@ -5,6 +5,7 @@
 
 | 记录 | 类型 | 状态 |
 | --- | --- | --- |
+| [2026-12-01 中间表示](2026-12-01-intermediate-representations.md) | 优化与影响评估 | Encoder 直接生成 StreamBatch；模型直通评估后不推进；functions 分组不改 |
 | [2026-11-30 middleware 消息用量](2026-11-30-message-usage.md) | 并发契约与修复记录 | 最终 middleware 回复携带请求独立的 Usage，实例访问器标注为并发不可靠 |
 | [2026-11-30 非流式 generate 用量](2026-11-30-nonstream-usage.md) | 契约调整与修复记录 | 非流式成功返回前发布本次用量，保持 JSON 重试仅在最终成功后发布 |
 | [2026-11-29 流结果与语义损失](2026-11-29-stream-result-semantics.md) | 修复与已知问题记录 | 统一用量发布、hook 异常、取消部分结果与过滤；路径 omit 和取消异常覆盖按用户决定保留 |

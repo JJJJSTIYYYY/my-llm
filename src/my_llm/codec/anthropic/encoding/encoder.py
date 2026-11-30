@@ -17,6 +17,7 @@ from my_llm.codec.shared.stream import (
     optional_usage,
     project_metadata,
 )
+from my_llm.middleware.stream import StreamBatch
 from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import OutputParameter, Parameter
@@ -144,7 +145,7 @@ class AnthropicEncoder(BaseEncoder):
 
     def _chunks(
         self, chunks: list, profile: ResolvedProfile | None = None, **parameters: Any
-    ) -> list[dict]:
+    ) -> list[StreamBatch]:
         """Translate native Anthropic events into middleware operation batches.
 
         Extract supported content, metadata and usage; represent block identity

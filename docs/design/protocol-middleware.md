@@ -69,6 +69,8 @@ Anthropic 的完整 `thinking` / `redacted_thinking` 块，
 
 `StreamBatch` 是 encoder 到状态机的内部载体，不从公开包导出，不作为公开 encode / decode 输入或输出。
 其 `events` 直接承载 encoder 已构造并拥有的操作字典，不再经额外 DTO 拆解和还原。
+Encoder 直接构造 `StreamBatch`；固定入口校验其操作并原样传给状态机，不生成批次字典。
+批次字典只存在于 `to_wire()` / `stream_from_wire()` 的保存与读取边界。
 操作种类为 `start`、`metadata`、`usage`、`snapshot`、`reason`、`finish`、`block_set`、
 `block_append`、`block_update`、`block_delta`、`block_stop`。工具参数碎片仅在状态机内累积。
 `block_update` 保留实际补丁字段，不用完整内容模型的默认值填充。
@@ -88,7 +90,8 @@ Anthropic 的完整 `thinking` / `redacted_thinking` 块，
 状态机及内部投影不重复兜底，也不通过捕获任意 `KeyError` / `TypeError` 掩盖应用或内部错误。
 
 校验统一归入内部 `middleware/validation.py`，包含 `validate_content`、`validate_messages`、
-`validate_tools`、`validate_operations`（批次及其内部操作）、`validate_events`（公开事件）。
+`validate_tools`、`validate_operations`（保存的批次字典）、`validate_stream_batches`
+（Encoder 直接产生的类型化批次）、`validate_events`（公开事件）。两种批次入口复用相同的操作检查。
 codec 依赖这些内部校验函数；需要先校验再做能力过滤时，使用 `messages_from_validated_wire` /
 `MessageEvent.from_validated_wire` 投影已检查的结果，不重复校验。
 成功路径不构造错误路径字符串、路径节点或闭包；校验失败后才逐层补充字段名和数组索引。

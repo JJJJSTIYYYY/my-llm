@@ -7,6 +7,7 @@ from functools import wraps
 from math import isfinite
 from typing import NamedTuple
 
+from my_llm.middleware.stream import StreamBatch
 from my_llm.middleware.usage import Usage
 from my_llm.utils.data import capture, dictionary_views
 
@@ -118,17 +119,12 @@ def metadata(values: dict, *, path: tuple[str, ...] = ()) -> dict:
         return {"type": "metadata", "values": {}, "path": ()}
 
 
-def batch(operations: list[dict], protocol: str) -> dict:
-    """Group recognized operations with their source protocol, without native payloads."""
-    return {"type": "batch", "protocol": protocol, "events": operations}
-
-
 def encode_batch(
     operations: list[dict],
     protocol: str,
     *,
     usage: Callable[[dict | None], Usage | None],
-) -> dict:
+) -> StreamBatch:
     """Translate token counts before grouping recognized stream operations."""
     for operation in operations:
         if operation["type"] == "usage":
@@ -136,7 +132,7 @@ def encode_batch(
                 operation["usage"] = usage(operation.get("usage"))
             except Exception:
                 operation["usage"] = None
-    return batch(operations, protocol)
+    return StreamBatch(protocol, operations)
 
 
 def is_batch(value: dict) -> bool:

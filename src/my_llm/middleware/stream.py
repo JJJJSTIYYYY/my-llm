@@ -23,7 +23,8 @@ class StreamBatch(ProtocolValue):
 
     Operations are owned by the encoder, with Usage values retained as models.
     Incomplete block patches remain dictionaries. Wire projections serialize token
-    accounting only at the boundary; live conversion borrows events directly.
+    accounting only at the boundary; encoders construct batches directly and live
+    conversion borrows events without a wire round trip.
     """
 
     protocol: str
@@ -148,7 +149,7 @@ class MessageEvent(ProtocolValue):
 
 
 def stream_from_wire(values: list) -> list[StreamBatch]:
-    """Check operations and restore serialized usage; keep already-typed counters."""
+    """Read saved batches and restore usage; live encoders construct batches directly."""
     validate_operations(values, tolerate_auxiliary=True)
     return [
         StreamBatch(

@@ -8,8 +8,9 @@ from my_llm.basic.exceptions import MessageValidationError
 from my_llm.cache.compiled_cache import validate_values
 from my_llm.codec.shared.conversion import match_all
 from my_llm.middleware.models import FunctionTool, Message, messages_from_wire, tools_from_wire
-from my_llm.middleware.stream import StreamBatch, stream_from_wire
+from my_llm.middleware.stream import StreamBatch
 from my_llm.middleware.usage import Usage
+from my_llm.middleware.validation import validate_stream_batches
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import Omit, OutputParameter
 from my_llm.utils.data import dictionaries, dictionary_views, read
@@ -147,7 +148,9 @@ class BaseEncoder(ABC):
         self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
     ) -> list[StreamBatch]:
         """Return middleware operation batches from the supplied native events."""
-        return stream_from_wire(self._chunks(dictionaries(values), profile, **parameters))
+        batches = self._chunks(dictionaries(values), profile, **parameters)
+        validate_stream_batches(batches)
+        return batches
 
     @final
     def parameter_value(
@@ -227,8 +230,8 @@ class BaseEncoder(ABC):
     @abstractmethod
     def _chunks(
         self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
-    ) -> list[dict]:
-        """Build owned operations, capturing borrowed mutable leaves after projection."""
+    ) -> list[StreamBatch]:
+        """Build typed batches, capturing borrowed mutable leaves after projection."""
         ...
 
     @abstractmethod

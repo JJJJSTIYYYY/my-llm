@@ -54,4 +54,4 @@ def test_native_stream_projection_discards_generated_media_before_middleware(pro
         }
     ]
     projected = encoder._chunks(events)
-    assert all("block" not in operation for batch in projected for operation in batch["events"])
+    assert all("block" not in operation for batch in projected for operation in batch.events)

@@ -35,6 +35,12 @@ Decoder 负责本协议的 total 默认值及缓存字段拆分，协议之间�
 内部 usage 操作持有 `Usage`，`StreamBatch.to_wire()` 才将它序列化为扁平字典。
 无法解析的可选原生用量返回 None；内部 Decoder 不再接受或恢复分组字典。
 
+`Encoder._chunks(...) -> list[StreamBatch]` 直接构造内部批次，类型从
+`my_llm.middleware.stream` 导入，构造顺序为 `StreamBatch(protocol, events)`。
+固定入口 `Encoder.chunks` 原样返回这些批次，并校验内部操作；不接受批次字典返回值。
+内置 `encode_batch` 同时完成原生用量转换并构造批次。`stream_from_wire` 仅用于读取保存的
+批次字典，不属于实时编码路径。Decoder 的 `_chunks` 仍返回目标原生事件字典。
+
 两个方向的私有转换钩子只读借用输入，只处理已识别字段，不保留未知字段或原始快照。
 Decoder 的消息循环通过 `codec.shared.input.message_feedback(messages, profile)` 获取
 `(index, message, feedback)`，在原有内容循环内调用 `input_content(block, profile, feedback=feedback)`，

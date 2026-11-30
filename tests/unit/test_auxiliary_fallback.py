@@ -141,7 +141,7 @@ async def test_auxiliary_fallback_covers_the_encoder_validation_entry(
     class CustomEncoder(ChatCompletionsEncoder):
         def _chunks(self, values, profile=None, **parameters):
             batches = super()._chunks(values, profile, **parameters)
-            batches[0]["events"].insert(0, deepcopy(operation))
+            batches[0].events.insert(0, deepcopy(operation))
             return batches
 
     client = FakeClient([chat_event(content="valid answer"), chat_event(finish="stop")])
@@ -174,6 +174,22 @@ def test_explicit_validator_stays_strict_and_unknown_operations_are_not_swallowe
     assert stream_from_wire(invalid_metadata)[0].events == invalid_metadata[0]["events"]
     with pytest.raises(MessageValidationError, match="operation"):
         stream_from_wire([{"protocol": "example", "events": [{"type": "unknown"}]}])
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+def test_encoder_batches_still_reject_unknown_operations(monkeypatch, protocol):
+    codec = MyCodec()
+    encoder = codec._codecs[protocol].encoder
+    original = type(encoder)._chunks
+
+    def malformed(self, *args, **kwargs):
+        batches = original(self, *args, **kwargs)
+        batches[0].events.insert(0, {"type": "unknown"})
+        return batches
+
+    monkeypatch.setattr(type(encoder), "_chunks", malformed)
+    with pytest.raises(MessageValidationError, match=r"\$\.chunks\[0\]\.events\[0\]\.type"):
+        codec.encode(chunks=stream_events(protocol), input_format=protocol)
 
 
 def test_accumulation_ignores_malformed_auxiliary_data_before_rendering():

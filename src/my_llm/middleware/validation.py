@@ -285,6 +285,15 @@ def _batches(values, tolerate_auxiliary: bool = False) -> None:
     _each(values, _batch, tolerate_auxiliary)
 
 
+def _stream_batch(value) -> None:
+    """Check encoder-owned operations directly, without projecting a batch envelope."""
+    try:
+        _operations(value.events, tolerate_auxiliary=True)
+    except _InvalidWire as error:
+        error.path = f".events{error.path}"
+        raise
+
+
 def _output_entry(value) -> None:
     """Require an output index and a complete content block."""
     _fields(value, ("index", "block"))
@@ -430,6 +439,11 @@ def validate_operations(
     left to their defensive handlers. Explicit validation is strict by default.
     """
     _validate(values, _batches, path, tolerate_auxiliary)
+
+
+def validate_stream_batches(values: list, path: str = "$.chunks") -> None:
+    """Check typed encoder batches; auxiliary payloads are handled by stream state."""
+    _validate(values, _each, path, _stream_batch)
 
 
 def validate_events(values: list, path: str = "$.chunks") -> None:

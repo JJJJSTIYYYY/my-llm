@@ -258,7 +258,8 @@ def test_profile_paths_translate_configured_nonstandard_fields_without_sibling_l
 
 
 def test_direct_responses_intermediate_annotations_are_filtered_in_every_event():
-    from my_llm.codec.shared.stream import BlockRef, batch
+    from my_llm.codec.shared.stream import BlockRef
+    from my_llm.middleware.stream import StreamBatch
 
     annotation = {
         "type": "url_citation",
@@ -269,7 +270,8 @@ def test_direct_responses_intermediate_annotations_are_filtered_in_every_event()
         UNKNOWN: APPLICATION,
     }
     chunks = [
-        batch(
+        StreamBatch(
+            "openai_responses",
             [
                 {
                     "type": "block_set",
@@ -283,7 +285,6 @@ def test_direct_responses_intermediate_annotations_are_filtered_in_every_event()
                 },
                 {"type": "finish", "reason": "stop"},
             ],
-            "openai_responses",
         )
     ]
     original = deepcopy(chunks)

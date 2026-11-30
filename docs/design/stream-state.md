@@ -36,6 +36,8 @@
 内置 Encoder 只翻译本次传入事件中已识别的字段，累积状态由 `StreamState` 持有。内部 `StreamBatch` 批次结构为
 `{"type": "batch", "protocol": "来源协议", "events": [...]}`，只包含已识别的操作，
 不保存原始事件或未识别的扩展。
+上述字典是保存格式；实时 Encoder 直接返回 `StreamBatch(protocol, events)`，
+校验操作后原样交给状态机，不先创建字典再读取为模型。
 
 | 操作 | 含义 |
 | --- | --- |

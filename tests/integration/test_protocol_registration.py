@@ -34,7 +34,8 @@ from my_llm.codec.shared.conversion import (
     select,
     text,
 )
-from my_llm.codec.shared.stream import BlockRef, batch, events, metadata
+from my_llm.codec.shared.stream import BlockRef, events, metadata
+from my_llm.middleware.stream import StreamBatch
 from my_llm.runtime.state import StreamState
 from tests.helpers.profiles import config
 from tests.helpers.protocols import PROTOCOLS, stream_events
@@ -110,7 +111,7 @@ class Encoder(BaseEncoder):
                     0,
                     metadata(select(value["trace"], "token", "phase"), path=("trace",)),
                 )
-            result.append(batch(operations, self.protocol))
+            result.append(StreamBatch(self.protocol, operations))
         return result
 
     def usage(self, value):

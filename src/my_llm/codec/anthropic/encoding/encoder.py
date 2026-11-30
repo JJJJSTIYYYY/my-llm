@@ -16,8 +16,8 @@ from my_llm.codec.shared.stream import (
     metadata,
     optional_usage,
     project_metadata,
-    record,
 )
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import OutputParameter, Parameter
 from my_llm.utils.data import _MISSING, capture, dictionary_views
@@ -362,19 +362,21 @@ class AnthropicEncoder(BaseEncoder):
         return result
 
     @optional_usage
-    def usage(self, value: dict | None) -> dict | None:
-        """Normalize reported Anthropic token counters, retaining absent usage as None."""
+    def usage(self, value: dict | None) -> Usage | None:
+        """Parse Anthropic counters into Usage without inferring absent totals."""
         if value is None:
             return None
         cached = value.get("cache_read_input_tokens")
         written = value.get("cache_creation_input_tokens")
-        return record(
-            input_base=value.get("input_tokens"),
-            input_add={"cache_read": cached, "cache_write": written},
-            output_base=value.get("output_tokens"),
+        usage = Usage(
+            input=value.get("input_tokens"),
+            output=value.get("output_tokens"),
             cached=cached,
             cache_write=written,
         )
+        if usage.input is not None:
+            usage.input += (usage.cached or 0) + (usage.cache_write or 0)
+        return usage
 
     def _metadata(self, event: dict) -> dict:
         """Project supported Anthropic response identity and model metadata."""

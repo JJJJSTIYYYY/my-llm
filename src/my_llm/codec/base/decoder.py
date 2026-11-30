@@ -35,6 +35,7 @@ from my_llm.codec.shared.options import (
 from my_llm.codec.shared.output import output_chunks, output_messages
 from my_llm.middleware.history import HistoryNormalizer
 from my_llm.middleware.protocol import wire_values
+from my_llm.middleware.usage import Usage
 from my_llm.middleware.validation import (
     validate_events,
     validate_messages,
@@ -666,6 +667,6 @@ class BaseDecoder(ABC):
         ...
 
     @abstractmethod
-    def usage(self, value: dict | None) -> dict | None:
-        """Translate token accounting."""
+    def usage(self, value: Usage | None) -> dict | None:
+        """Render validated Usage in this protocol's native accounting format."""
         ...

@@ -80,6 +80,10 @@ Responses Decoder 使用源引用与已识别的项头上下文保持原生父 i
 
 ## 快照与生命周期
 
+`StreamState.usage` 为 `Usage | None`。源 Encoder 已完成原生字段解析与输入计数合并，
+状态只更新非 None 的累计计数，不把各 SSE 用量快照相加，也不重新解析原生或规范字典。
+状态隔离编码批次的计数；公开结果和实例记录再建立独立对象。
+
 最终块按源引用匹配，而非按类型加文本内容搜索。相同文本的两个块可以保有不同引用信息。
 Responses 每个 reasoning item 对应一个可见思维块，多个 summary 部分按顺序以换行连接，
 中间事件使用同一个块，Responses 目标的摘要增量投影使用 `summary_index=0`；

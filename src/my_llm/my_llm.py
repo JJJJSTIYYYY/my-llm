@@ -32,7 +32,8 @@ from my_llm.middleware.models import (
     ToolMessage,
     prepare_json_tool,
 )
-from my_llm.middleware.stream import MessageEvent, Usage
+from my_llm.middleware.stream import MessageEvent
+from my_llm.middleware.usage import Usage
 from my_llm.profile.configuration import Protocol, ReasoningEffort
 from my_llm.profile.model_profile import ModelProfile
 from my_llm.profile.provider_profile import ProviderProfile
@@ -269,7 +270,11 @@ class MyLLM:
         accumulate reported counters locally until final output conversion succeeds.
         Failures, cancellation and early close publish nothing. Unreported fields
         remain None; a response without reported usage leaves the record None.
-        This is an instance-level record; concurrent calls share it.
+        This accessor is unreliable during concurrent calls, regardless of message
+        caching: any call may clear or replace the record. It does not identify
+        the caller's request. Use the returned middleware message's usage instead,
+        or stream.result.usage after successful exhaustion. Message counters and
+        this accessor's record are independent mutable objects.
         """
         return replace(self._last_usage) if self._last_usage is not None else None
 
@@ -344,6 +349,9 @@ class MyLLM:
             its result follows the same message representation after exhaustion.
             Middleware I/O returns an AssistantMessage; streaming yields MessageEvent
             models and stores the completed AssistantMessage in stream.result.
+            Its usage field holds this request's reported counters independently
+            of other calls; it is None when no usage was reported. Native result
+            formats retain their existing usage behavior.
 
         Raises:
             MessageValidationError: Input structure or roles are invalid,
@@ -395,7 +403,7 @@ class MyLLM:
         state = StreamState(self.resolved_profile.model)
         result = await self._consume(prepared, state, protocol, as_object=return_objects)
         if not prepared["local"]["stream"]:
-            self._last_usage = Usage.from_record(state.usage)
+            self._last_usage = replace(state.usage) if state.usage is not None else None
         return result
 
     async def _prepare_generation(
@@ -544,9 +552,12 @@ class MyLLM:
                     stream_indices=state.stream_indices,
                     **state.metadata,
                 )
+            usage = state.usage
+            if stdio_protocol == "middleware":
+                converted.usage = replace(usage) if usage is not None else None
             state.result = converted
             if streaming:
-                self._last_usage = Usage.from_record(state.usage)
+                self._last_usage = replace(usage) if usage is not None else None
         except (GeneratorExit, CancelledError, StreamError) as exc:
             try:
                 snapshot = state.result_snapshot(partial=True)
@@ -628,6 +639,8 @@ class MyLLM:
             or an output-items list for Responses. Structured output is carried by
             TextContent.text as JSON in middleware, and native text in other protocols.
             SDK message input selects SDK object output as in generate.
+            Middleware results carry accumulated usage for this call, including
+            failed attempts before success, independently of get_last_usage().
             The validated object replaces synthetic calls or answer text; other
             content such as reasoning is retained under the usual output loss policy.
 
@@ -724,10 +737,10 @@ class MyLLM:
                 # Invalid generated tool arguments fail during response assembly.
                 error = exc
 
-            usage = Usage.from_record(state.usage)
+            usage = state.usage
             if usage is not None:
                 if total_usage is None:
-                    total_usage = usage
+                    total_usage = replace(usage)
                 else:
                     for field in fields(Usage):
                         value = getattr(usage, field.name)
@@ -750,6 +763,10 @@ class MyLLM:
                             input_format=self.resolved_profile.protocol,
                             as_object=return_objects,
                         )
+                        if self.stdio_protocol == "middleware":
+                            converted.usage = (
+                                replace(total_usage) if total_usage is not None else None
+                            )
                         self._last_usage = total_usage
                         return converted
                     error = ValueError("generated output violates the structured-output contract")
@@ -835,7 +852,8 @@ class JSONOutput:
 
         Current calls retain their position. When this attempt has no business calls,
         append the retained group without reviving earlier text or reasoning.
-        The final codec rendering establishes independent ownership.
+        The final codec rendering establishes independent content ownership.
+        The caller attaches accumulated usage after conversion succeeds.
         """
         content = result.content
         if self.value is not None:
@@ -851,4 +869,4 @@ class JSONOutput:
                 content = [part for part in content if not isinstance(part, TextContent)] + [text]
         if business_calls and not self.business_calls:
             content = [*content, *business_calls]
-        return replace(result, content=content)
+        return replace(result, content=content, usage=None)

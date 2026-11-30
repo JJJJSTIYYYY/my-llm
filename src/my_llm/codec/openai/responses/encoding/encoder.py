@@ -24,9 +24,9 @@ from my_llm.codec.shared.stream import (
     metadata,
     optional_usage,
     project_metadata,
-    record,
     tool_operations,
 )
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.utils.data import capture
 
@@ -456,13 +456,13 @@ class ResponsesEncoder(BaseEncoder):
         return result
 
     @optional_usage
-    def usage(self, value: dict | None) -> dict | None:
-        """Normalize reported Responses token counters, retaining absent usage as None."""
+    def usage(self, value: dict | None) -> Usage | None:
+        """Parse Responses counters into Usage without inferring absent totals."""
         if value is None:
             return None
-        return record(
-            input_base=value.get("input_tokens"),
-            output_base=value.get("output_tokens"),
+        return Usage(
+            input=value.get("input_tokens"),
+            output=value.get("output_tokens"),
             total=value.get("total_tokens"),
             cached=(value.get("input_tokens_details") or {}).get("cached_tokens"),
             cache_write=(value.get("input_tokens_details") or {}).get("cache_write_tokens"),

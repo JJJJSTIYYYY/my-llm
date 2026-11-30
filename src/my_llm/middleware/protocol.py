@@ -20,7 +20,8 @@ from my_llm.middleware.models import (
     ToolCall,
     ToolMessage,
 )
-from my_llm.middleware.stream import MessageEvent, Usage
+from my_llm.middleware.stream import MessageEvent
+from my_llm.middleware.usage import Usage
 from my_llm.middleware.validation import RESULT_CONTENT_TYPES
 from my_llm.profile.types import Omit
 
@@ -158,6 +159,8 @@ def generation_input(messages, tools) -> ProtocolMiddleWare:
             )
         if not _valid_item(message.item) or not isinstance(message.content, list):
             raise MessageValidationError("invalid middleware content or content role")
+        if message.usage is not None and not isinstance(message.usage, Usage):
+            raise MessageValidationError("middleware message usage must be a Usage model or None")
         if isinstance(message, ToolMessage) != (message.role == "tool"):
             raise MessageValidationError("the tool role requires ToolMessage and vice versa")
         path = f"$.messages[{index}]"

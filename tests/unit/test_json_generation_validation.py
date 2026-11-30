@@ -130,6 +130,7 @@ async def test_all_schema_errors_are_recorded_and_sent_back(monkeypatch, tools, 
         "total": 15,
         "cached": None,
         "reasoning": None,
+        "cache_write": None,
     }
     failures[0]["errors"].clear()
     assert len(llm.get_last_json_failures()[0]["errors"]) == 7

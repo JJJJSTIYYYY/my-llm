@@ -30,7 +30,8 @@ from my_llm.codec.shared.input import (
     input_content,
     message_feedback,
 )
-from my_llm.codec.shared.stream import counts, events
+from my_llm.codec.shared.stream import events
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile, validate_max_tokens
 from my_llm.profile.types import Parameter
 from my_llm.utils.data import capture
@@ -399,18 +400,17 @@ class AnthropicDecoder(BaseDecoder):
                 )
         return result
 
-    def usage(self, value: dict | None) -> dict | None:
-        """Render canonical token counters in the Anthropic usage format."""
+    def usage(self, value: Usage | None) -> dict | None:
+        """Render Usage fields in the Anthropic accounting format."""
         if value is None:
             return None
-        input_tokens, output_tokens, total, cached, cache_write, reasoning = counts(value)
-        if output_tokens is None:
+        if value.output is None:
             return None
-        result = {"output_tokens": output_tokens}
-        if input_tokens is not None:
-            result["input_tokens"] = input_tokens - (cached or 0) - (cache_write or 0)
-        if cached is not None:
-            result["cache_read_input_tokens"] = cached
-        if cache_write is not None:
-            result["cache_creation_input_tokens"] = cache_write
+        result = {"output_tokens": value.output}
+        if value.input is not None:
+            result["input_tokens"] = value.input - (value.cached or 0) - (value.cache_write or 0)
+        if value.cached is not None:
+            result["cache_read_input_tokens"] = value.cached
+        if value.cache_write is not None:
+            result["cache_creation_input_tokens"] = value.cache_write
         return result

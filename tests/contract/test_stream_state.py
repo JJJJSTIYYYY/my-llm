@@ -11,6 +11,7 @@ import pytest
 
 from my_llm import IncompleteStreamError, MessageValidationError, MyCodec
 from my_llm.codec.shared.stream import metadata
+from my_llm.middleware.stream import stream_from_wire
 from my_llm.runtime.state import StreamState
 from tests.helpers.protocols import PROTOCOLS, chat_event, response_completed, stream_events
 from tests.helpers.sdk import EVENT_TYPES, assert_native, assert_output_native
@@ -132,7 +133,8 @@ def test_accumulation_survives_json_round_trips_and_batch_boundaries(source, bat
         encoded = codec._encode_chunks(
             chunks=native[start : start + batch_size], input_format=source
         )
-        emitted.extend(state.feed(json.loads(json.dumps(encoded))))
+        wire = json.loads(json.dumps([batch.to_wire() for batch in encoded]))
+        emitted.extend(state.feed(stream_from_wire(wire)))
     emitted.extend(state.finish())
     output = codec._decode(
         chunks=emitted, target_format="anthropic", stream_metadata=state.metadata

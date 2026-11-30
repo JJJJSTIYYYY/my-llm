@@ -25,9 +25,9 @@ from my_llm.codec.shared.stream import (
     metadata,
     optional_usage,
     project_metadata,
-    record,
     tool_operations,
 )
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import Parameter
 
@@ -345,13 +345,13 @@ class ChatCompletionsEncoder(BaseEncoder):
         return result
 
     @optional_usage
-    def usage(self, value: dict | None) -> dict | None:
-        """Normalize reported Chat Completions token counters, retaining absent usage as None."""
+    def usage(self, value: dict | None) -> Usage | None:
+        """Parse Chat Completions counters into Usage without inferring absent totals."""
         if value is None:
             return None
-        return record(
-            input_base=value.get("prompt_tokens"),
-            output_base=value.get("completion_tokens"),
+        return Usage(
+            input=value.get("prompt_tokens"),
+            output=value.get("completion_tokens"),
             total=value.get("total_tokens"),
             cached=(value.get("prompt_tokens_details") or {}).get("cached_tokens"),
             reasoning=(value.get("completion_tokens_details") or {}).get("reasoning_tokens"),

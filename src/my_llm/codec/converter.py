@@ -35,7 +35,7 @@ from my_llm.middleware.models import (
     tools_from_wire,
 )
 from my_llm.middleware.protocol import ProtocolMiddleWare, generation_input, wire_values
-from my_llm.middleware.stream import MessageEvent
+from my_llm.middleware.stream import MessageEvent, StreamBatch
 from my_llm.middleware.validation import validate_complete_stream, validate_messages
 from my_llm.profile.configuration import Protocol, ProtocolDefaults
 from my_llm.profile.resolution import ResolvedProfile
@@ -501,12 +501,9 @@ class MyCodec:
         input_format: Protocol,
         profile: ResolvedProfile | None = None,
         **parameters: Any,
-    ) -> list[dict]:
-        """Translate upstream fragments to request-owned accumulation operations."""
-        return [
-            batch.to_wire()
-            for batch in self._codec(input_format).encode_chunks(chunks, profile, **parameters)
-        ]
+    ) -> list[StreamBatch]:
+        """Borrow encoded operations without serializing Usage through a wire projection."""
+        return self._codec(input_format).encode_chunks(chunks, profile, **parameters)
 
     def decode(
         self,

@@ -28,6 +28,13 @@ Transport 只构造／调用 SDK、关闭客户端及本次响应。扩展基类
 Encoder.matches 负责整批识别。validate_input 是组件内部固定校验入口，先通过 _validation_messages / _validation_tools 丢弃未支持原生字段，再使用公开 SDK 类型只读验证；自定义输入语义通过这些投影钩子和 validate_values 实现。request 复用已归一化视图执行同一组验证钩子，不重复进入输入校验边界。
 Encoder.request(inputs, profile) 接收完整 generate 输入并输出包含 profile 和类型化 middleware 的调用信封。
 
+`Encoder.usage(native: dict | None) -> Usage | None` 直接构造中间层用量，
+`Decoder.usage(value: Usage | None) -> dict | None` 只读取该模型并映射到本协议原生字段。
+Encoder 负责本协议缓存计数如何计入 `input`，同时保留 `cached` / `cache_write`；
+Decoder 负责本协议的 total 默认值及缓存字段拆分，协议之间不相互引用。
+内部 usage 操作持有 `Usage`，`StreamBatch.to_wire()` 才将它序列化为扁平字典。
+无法解析的可选原生用量返回 None；内部 Decoder 不再接受或恢复分组字典。
+
 两个方向的私有转换钩子只读借用输入，只处理已识别字段，不保留未知字段或原始快照。
 Decoder 的消息循环通过 `codec.shared.input.message_feedback(messages, profile)` 获取
 `(index, message, feedback)`，在原有内容循环内调用 `input_content(block, profile, feedback=feedback)`，

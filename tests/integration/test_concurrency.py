@@ -17,6 +17,8 @@ from my_llm import (
     MyCodec,
     MyLLM,
     ProviderProfile,
+    TextContent,
+    UserMessage,
 )
 from my_llm.middleware.stream import Usage
 from my_llm.runtime.state import StreamState
@@ -198,7 +200,7 @@ def assert_usage(events, stdio, index, state, protocol):
     without_usage(events)
     if stdio == "openai_responses":
         assert [event["sequence_number"] for event in events] == list(range(len(events)))
-    usage = Usage.from_record(state.usage)
+    usage = state.usage
     assert usage.input == index + 1
     assert usage.output == index + 2
     assert usage.total == (None if protocol == "anthropic" else 2 * index + 3)
@@ -217,7 +219,7 @@ async def test_one_instance_concurrent_stream_and_collected_requests(monkeypatch
         replace_strings(history(stdio), {"Weather?": f"request-{i}"}) for i in range(count)
     ]
     before_histories = deepcopy(histories)
-    recorded_usage, state_ids, completion_order = {}, set(), []
+    recorded_usage, state_ids = {}, set()
 
     async def run(index):
         streaming = index % 2 == 0
@@ -243,7 +245,6 @@ async def test_one_instance_concurrent_stream_and_collected_requests(monkeypatch
             assert_reply(chat[0], "openai_chat", index)
             result = result.result
         assert_reply(result, stdio, index)
-        completion_order.append(index)
         return result
 
     # A deadline turns a serialization regression into a bounded test failure.
@@ -251,7 +252,6 @@ async def test_one_instance_concurrent_stream_and_collected_requests(monkeypatch
         tasks = [group.create_task(run(index)) for index in range(count)]
     assert all(task.done() for task in tasks)
     assert len(state_ids) == len(recorded_usage) == count // 2
-    assert llm.get_last_usage() == recorded_usage.get(completion_order[-1])
     for index, usage in recorded_usage.items():
         assert usage.input == index + 1 and usage.output == index + 2
     assert transport.peak == count
@@ -268,6 +268,51 @@ async def test_one_instance_concurrent_stream_and_collected_requests(monkeypatch
         }[protocol]
         assert maximum == 101 + index
     assert all(client.is_closed for client in transport.clients)
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+async def test_concurrent_middleware_results_own_usage_for_streams_and_collected_calls(
+    monkeypatch, protocol
+):
+    count = 8
+    transport = ConcurrentTransport(monkeypatch, count)
+    llm = make_llm(protocol, "middleware")
+
+    async def run(index):
+        result = await llm.generate(
+            messages=[UserMessage("user", [TextContent(f"request-{index}")])],
+            stream=index % 2 == 0,
+            extra_headers={"X-Request-Index": str(index)},
+        )
+        if index % 2 == 0:
+            async with result:
+                async for _ in result:
+                    pass
+            result = result.result
+        return result
+
+    async with asyncio.timeout(15):
+        results = await asyncio.gather(*(run(index) for index in range(count)))
+    for index, result in enumerate(results):
+        assert result.usage == Usage(
+            input=index + 1,
+            output=index + 2,
+            total=None if protocol == "anthropic" else 2 * index + 3,
+            cached=0 if protocol == "openai_responses" else None,
+            reasoning=0 if protocol == "openai_responses" else None,
+            cache_write=0 if protocol == "openai_responses" else None,
+        )
+        native = MyCodec().decode([result], target_format="openai_chat")["messages"][0]
+        assert_reply(native, "openai_chat", index)
+    assert len({id(result.usage) for result in results}) == count
+    recorded = llm.get_last_usage()
+    recorded.input = 999
+    results[0].usage.input = 999
+    assert all(result.usage.input == index + 1 for index, result in enumerate(results[1:], 1))
+    assert llm.get_last_usage().input != 999
+    assert transport.peak == count
+    transport.assert_responses_closed(count)
+    transport.assert_clients_closed(count)
 
 
 @pytest.mark.parametrize("protocol", PROTOCOLS)

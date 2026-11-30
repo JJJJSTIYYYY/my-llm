@@ -138,7 +138,7 @@ async with stream:
             print(call.name, call.arguments)
 
 reply = stream.result  # 完整消费后为 AssistantMessage；提前关闭时的部分结果见下方链接。
-usage = llm.get_last_usage()
+usage = reply.usage
 ```
 
 提前关闭、未完成工具调用与输出语义损失处理遵循 [`MessageStream` 契约](../reference/api.md#messagestream)。
@@ -162,8 +162,9 @@ usage = llm.get_last_usage()
 这些字段只包含中间层已支持的信息，不透传未识别原生字段。
 `output_blocks` 中的 `StreamBlock` 保存终态块及源引用；应用通常只需处理增量和工具事件。
 工具调用及其后续块等到上游成功 EOF 后才集中交付；失败或截断不会泄露未完成调用。
-用量不进入事件或回复，`generate` 非流式成功返回或流成功耗尽后通过 `get_last_usage()` 获取；
-`generate_json` 的重试累计用量也由此接口提供，详见 [API 指南](../reference/api.md)。事件、结果和不同调用之间
+最终回复的 `usage: Usage | None` 保存本次用量，非流式从 `reply.usage` 读取，流式从
+`stream.result.usage` 读取；`generate_json` 保存本次重试累计值。流事件不发布用量。
+`get_last_usage()` 不论缓存是否开启都属于并发不可靠接口，详见 [API 用量契约](../reference/api.md#语义损失与-usage)。事件、结果和不同调用之间
 不共享可变应用内容；`stream.result` 重复读取返回同一结果对象。
 
 ## 错误、所有权与转换边界

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 from uuid import uuid4
 
@@ -10,7 +10,8 @@ from my_llm.basic.exceptions import IncompleteStreamError
 from my_llm.basic.semantic_loss import Originated
 from my_llm.codec.shared.conversion import arguments, source_protocol
 from my_llm.codec.shared.stream import operations
-from my_llm.middleware.usage import normalize_usage
+from my_llm.middleware.stream import StreamBatch
+from my_llm.middleware.usage import Usage
 from my_llm.utils.data import capture
 
 
@@ -120,7 +121,7 @@ class StreamState:
         self._references: dict[tuple[str, int, int], BlockState] = {}
         self._deferred_from: int | None = None
         self.reason: str | None = None
-        self.usage: dict | None = None
+        self.usage: Usage | None = None
         self.source_protocol: str | None = None
         self.terminal = False
         self._terminal_tail: set[str] = set()
@@ -168,7 +169,7 @@ class StreamState:
         """Whether this block must wait until successful stream finalization."""
         return self._deferred_from is not None and block.index >= self._deferred_from
 
-    def feed(self, chunks: list[dict]) -> list[dict]:
+    def feed(self, chunks: list[dict | StreamBatch]) -> list[dict]:
         """Apply encoded operations and return public events ready for delivery.
 
         chunks contains middleware batches already checked by the encoder boundary.
@@ -185,13 +186,16 @@ class StreamState:
             raise IncompleteStreamError("stream has already been finalized")
         result = []
         for chunk in chunks:
-            origin = source_protocol(chunk)
+            if isinstance(chunk, StreamBatch):
+                origin, batch = chunk.protocol, chunk.events
+            else:
+                origin, batch = source_protocol(chunk), operations(chunk)
             if origin is not None:
                 if self.source_protocol not in (None, origin):
                     raise IncompleteStreamError("stream mixes source protocols")
                 self.source_protocol = origin
                 self.metadata["source_protocol"] = origin
-            for event in operations(chunk):
+            for event in batch:
                 if self.terminal and event["type"] not in self._terminal_tail:
                     if event["type"] in ("metadata", "usage"):
                         continue  # Optional tails cannot invalidate a completed response.
@@ -227,17 +231,16 @@ class StreamState:
 
     def _usage(self, event: dict) -> list[dict]:
         """Merge reported usage counters without clearing previously reported fields."""
-        update = normalize_usage(event.get("usage"))
-        if update is None:
+        update = event.get("usage")
+        if not isinstance(update, Usage):
             return []
-        usage = dict(self.usage or {})
-        for name in ("total", "cached", "cache_write", "reasoning"):
-            if name in update:
-                usage[name] = update[name]
-        for name in ("input", "output"):
-            if name in update:
-                usage[name] = update[name].copy()
-        self.usage = usage
+        if self.usage is None:
+            self.usage = replace(update)
+        else:
+            for counter in fields(Usage):
+                value = getattr(update, counter.name)
+                if value is not None:
+                    setattr(self.usage, counter.name, value)
         return []
 
     def _begin(self, event: dict) -> list[dict]:

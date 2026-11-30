@@ -182,6 +182,7 @@ Responses 返回 output items 列表；原生 SDK 消息输入时，返回对应
 
 每轮 `generate` / `generate_json` 开始时先将用量记录清为 `None`，包括首次输入和 Schema 准备失败的情况。
 `generate_json` 的首次尝试及所有重试在本次调用内累计 `Usage`，只在最终成功返回时通过 `get_last_usage()` 发布。
+middleware 返回消息的 `usage` 同样包含本次累计值，并与实例记录相互独立。
 按字段累加已报告值，没有任何尝试报告的字段保持 `None`；部分尝试缺少用量时，累计值只包含可观测的部分，
 不估算缺失用量。JSON 校验耗尽重试、网络、响应、输出转换、hook、资源清理错误、准备失败或取消时，
 均不发布用量；成功后的累计值可以包含此前校验失败尝试的用量，不包含上一次调用。
@@ -316,7 +317,8 @@ async def retry_unconsumed(llm):
 其模型列表、工具回合、事件字段和错误契约见[直接使用中间协议](../guides/middleware-io.md)。
 
 非流式结果直接是消息或 items。流式完成原因通过原生终态事件或中间 `finish` 事件提供，
-用量只通过 `get_last_usage()` 获取。
+middleware 的最终消息通过 `reply.usage`（流式为 `stream.result.usage`）提供本次用量；
+原生消息保持现有格式。实例访问器的并发限制见[用量契约](#语义损失与-usage)。
 返回表示按本次传入的 `messages` 判定：全部为字典时返回字典；包含任意支持的 SDK 消息对象时，
 返回对应 `stdio_protocol` 的 SDK 对象。同一协议的字典和 SDK 对象可以同时出现在历史中；
 这不表示支持混合不同协议。`tools` 的表示不影响返回类型。
@@ -388,7 +390,7 @@ Responses 同协议部分结果保留已接收内容的原生 item ID、状态�
 
 | 类型 | 公开契约 |
 | --- | --- |
-| `Message`、`UserMessage`、`AssistantMessage`、`InstructionMessage` | `role` 与有序 `content`；可选 `name`、来源 `protocol`、`item`、`origin`；具体类型不增加字段 |
+| `Message`、`UserMessage`、`AssistantMessage`、`InstructionMessage` | `role` 与有序 `content`；可选 `name`、来源 `protocol`、`item`、`origin`、仅关键字参数 `usage: Usage \| None`；具体类型不增加字段 |
 | `TextContent` | `text`；固定 `type="text"`，可选 `item`、`origin` |
 | `ImageContent`、`ImageSource` | 图片内容的 `source`、固定 `type="image"`、可选 `item/origin`；来源的 `type="url" / "base64"` 及 `url/data/media_type`；用户消息和工具结果可使用 |
 | `ReasoningContent` | 可选 `reasoning: str \| None`、`feedback_item: Any \| None`、`item`、`origin`；固定 `type="thinking"`。可见文本实时输出，回传值保留原生对象，跨协议丢弃并记录损失 |
@@ -397,7 +399,7 @@ Responses 同协议部分结果保留已接收内容的原生 item ID、状态�
 | `FunctionTool` | `name` 及可选 `description`、`parameters: JsonObject`、`strict`、`origin` |
 | `ItemIdentity` | 可选 `id`、`status`；保存源输出项身份，与工具的 `call_id` 和流块的 `source_ref` 分开 |
 | `Origin` | `path`、`value`；仅供错误定位，不作为 payload 字段输出 |
-| `Usage` | 可选整数 `input`、`output`、`total`、`cached`、`reasoning`；缺失为 `None` |
+| `Usage` | 可选非负整数 `input`、`output`、`total`、`cached`、`reasoning`、仅关键字参数 `cache_write`；缺失为 `None`，布尔值及非法计数构造时抛 `ValueError` |
 | `ProtocolMiddleWare` | 可选 `messages`、`tools`、`stream`、`usage`；生成时传模型列表属性；字典投影中 `stream` 对应 `chunks` |
 | `StreamBlock` | 终态块的 `index`、`block` 和可选 `source_ref`，由 `MessageEvent.output_blocks` 携带 |
 | `MessageEvent` | `type`、可选 `index`、`source_ref`、`block`、`tool_index`、`field`、`value`、`reason`、`messages`、来源 `protocol`、已提取上下文 `metadata` 和终态 `output_blocks`；各事件有效字段见[流式输出](../guides/middleware-io.md#流式输出) |
@@ -620,13 +622,26 @@ Chat 提供 `prebuilt.chat_semantic_loss_hook`，统一调用 `reasoning_content
 Chat 相关损失项的可选 `target: SemanticLossTarget` 提供目标 `message_index`、`field` 和
 对应的中间层 `source_value`，供请求 hook 精确修复；原始来源仍由 `origin_value` / `origin_path` 表示。
 
-流事件过滤接口返回的 usage；成功结束后调用 `get_last_usage()` 获取独立的 `Usage`。
-未报告字段为 `None`，非流式结果不含 usage。每次 `generate` / `generate_json` 调用开始时清空实例用量，
+middleware 成功返回的 `AssistantMessage.usage` 保存本次请求的 `Usage`，
+流式调用在成功耗尽后读取 `stream.result.usage`；`generate_json` 的消息用量包含本次所有尝试的累计值。
+每条回复的计数独立于其他调用、流事件和实例访问器，修改它不会改变其他回复或实例记录。
+未报告用量时为 `None`；未报告字段保持 `None`，不估算 total。
+提前关闭或取消得到的部分消息不发布用量。原生消息及原生流事件的用量返回行为保持现有格式。
+
+`Usage.cache_write` 单独保留缓存写入 token；`input` 已包含源协议规定的缓存附加输入计数。
+Encoder、流状态和 Decoder 之间直接传递 `Usage`。`Usage.to_record()` 输出只含已报告计数的
+扁平字典，`Usage.from_record()` 从该序列化格式恢复对象；字典不作为运行时中间表示。
+`Message.to_wire()` 保留非空 usage，`messages_from_wire()` 恢复独立计数；
+它是回复的记账元数据，回填历史或翻译为原生消息时不作为上游消息字段发送。
+
+**`get_last_usage()` 是并发不可靠接口，不论消息缓存是否开启。**
+任意调用都可能清空或覆盖实例记录，无法据此归属某个并发请求；并发时使用 middleware 最终消息的 `usage`。
+每次 `generate` / `generate_json` 调用开始时清空实例用量，
 `generate(stream=False)` 成功返回前发布本次用量，流式调用在成功耗尽后发布；
 `generate_json` 仅在最终成功时发布累计用量。
 失败、取消、提前关闭不再写入；并发时其他成功调用可能在此期间发布自己的用量。
 `generate_json` 通过同一接口提供各次尝试的累计用量，细节见上方结构化输出契约。
-关闭消息缓存后的并发调用中，该接口是实例级最近记录，不提供按任务分别查询；各调用模式均消费上游流。
+消息缓存开启时仍须串行使用同一实例；关闭后生成本身支持并发。各调用模式均消费上游流。
 无法解析的 usage 样本和辅助元数据静默忽略，不影响正文生成；没有可用用量时返回空。
 
 ## `MyCodec` 协议转换

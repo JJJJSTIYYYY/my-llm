@@ -156,11 +156,11 @@ Chat 的并行工具调用出现在一个最终 `tool_calls` 列表；Anthropic 
 
 工具结果对象 / 数组在中间层序列化为文本。即使文本外观是 JSON，也按文本传递，避免再次猜测应用数据类型。
 
-usage 不出现在公开事件或非流式结果中。生成成功后，`llm.get_last_usage()` 返回独立的
-`Usage`，包含 `input`、`output`、`total`、`cached`、`reasoning`；未返回的字段为 `None`，
+middleware 最终回复通过 `reply.usage`（流式为 `stream.result.usage`）提供请求独立的
+`Usage`，包含 `input`、`output`、`total`、`cached`、`cache_write`、`reasoning`；未返回的字段为 `None`，
 不推导未报告的 total。发布时机与失败处理见 [API 用量契约](../reference/api.md#语义损失与-usage)，
 关闭的完整契约见 [`MessageStream`](../reference/api.md#messagestream)。
-关闭消息缓存后的并发调用共享此实例记录，其他成功调用可能更新它；每个调用仍有独立的内部累积状态。
+流事件和原生消息的用量返回行为保持现状。`get_last_usage()` 在并发下不可靠，不用于归属某条请求。
 无法解析的 usage 样本返回空；非法计数、嵌套计数结构和辅助元数据不会中断有效回复。
 未知计数保持未知，不补造 token 数。元数据更新失败时整次更新丢弃，不保留部分写入。
 

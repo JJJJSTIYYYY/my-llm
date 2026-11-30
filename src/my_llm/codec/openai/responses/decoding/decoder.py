@@ -32,8 +32,9 @@ from my_llm.codec.shared.input import (
     message_feedback,
 )
 from my_llm.codec.shared.output import output_chunks
-from my_llm.codec.shared.stream import counts, events
+from my_llm.codec.shared.stream import events
 from my_llm.middleware.protocol import wire_values
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile, validate_max_tokens
 from my_llm.profile.types import Omit
 from my_llm.utils.data import capture, dictionary_views
@@ -559,22 +560,22 @@ class ResponsesDecoder(BaseDecoder):
             event.setdefault("sequence_number", sequence + offset)
         return result
 
-    def usage(self, value: dict | None) -> dict | None:
-        """Render canonical token counters in the Responses usage format."""
+    def usage(self, value: Usage | None) -> dict | None:
+        """Render Usage fields in the Responses accounting format."""
         if value is None:
             return None
-        input_tokens, output_tokens, total, cached, cache_write, reasoning = counts(value)
-        if input_tokens is None or output_tokens is None:
+        if value.input is None or value.output is None:
             return None
+        total = value.total if value.total is not None else value.input + value.output
         return {
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
+            "input_tokens": value.input,
+            "output_tokens": value.output,
             "total_tokens": total,
             "input_tokens_details": {
-                "cached_tokens": cached or 0,
-                "cache_write_tokens": cache_write or 0,
+                "cached_tokens": value.cached or 0,
+                "cache_write_tokens": value.cache_write or 0,
             },
-            "output_tokens_details": {"reasoning_tokens": reasoning or 0},
+            "output_tokens_details": {"reasoning_tokens": value.reasoning or 0},
         }
 
     def result(

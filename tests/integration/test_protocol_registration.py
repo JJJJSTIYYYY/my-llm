@@ -22,6 +22,7 @@ from my_llm import (
     ProviderProfile,
     SemanticLossError,
     UnsupportedProviderError,
+    Usage,
     omit,
     resolve_profiles,
 )
@@ -113,7 +114,7 @@ class Encoder(BaseEncoder):
         return result
 
     def usage(self, value):
-        return value
+        return Usage.from_record(value)
 
 
 class Decoder(BaseDecoder):
@@ -169,7 +170,7 @@ class Decoder(BaseDecoder):
         return result
 
     def usage(self, value):
-        return value
+        return value.to_record() if value is not None else None
 
     def assemble_request(self, messages, tools, profile, *, request, **parameters):
         return {

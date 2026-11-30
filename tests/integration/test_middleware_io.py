@@ -29,7 +29,7 @@ from my_llm import (
     UserMessage,
     omit,
 )
-from tests.helpers.protocols import PROTOCOLS, chat_event
+from tests.helpers.protocols import PROTOCOLS, chat_event, stream_events
 from tests.performance.transport import Body, LocalSDK, wire_frames
 from tests.performance.validation import validate_exchange
 from tests.performance.workloads import Size, build, controls, profiles
@@ -89,14 +89,22 @@ async def test_typed_generation_skips_input_encoder_and_output_decoder(
             assert len([event for event in events if event.type == "tool"]) == SMALL.parallel_calls
             assert result.result is result.result
             result = result.result
-        assert llm.get_last_usage() == Usage(
+        expected_usage = Usage(
             input=4736 if protocol == "anthropic" else 4096,
             output=2048,
             total=None if protocol == "anthropic" else 6144,
             cached=512,
             reasoning=None if protocol == "anthropic" else 128,
+            cache_write=128
+            if protocol == "anthropic"
+            else 0
+            if protocol == "openai_responses"
+            else None,
         )
         assert isinstance(result, AssistantMessage)
+        assert result.usage == llm.get_last_usage() == expected_usage
+        result.usage.input = 0
+        assert llm.get_last_usage() == expected_usage
         # Native oracle is kept outside the bypass assertions.
         monkeypatch.undo()
         rendered = MyCodec()._result(
@@ -224,6 +232,7 @@ async def test_early_close_and_failed_eof_do_not_publish_tools(protocol):
         async with stream:
             assert (await anext(stream)).type == "start"
         assert isinstance(stream.result, AssistantMessage)
+        assert stream.result.usage is None
         assert not any(isinstance(part, ToolCall) for part in stream.result.content)
         assert llm.get_last_usage() is None
     # Remove every terminal source event, leaving a truncated text/tool response.
@@ -248,6 +257,7 @@ async def test_early_close_and_failed_eof_do_not_publish_tools(protocol):
                     events.append(event)
         assert all(event.type != "tool" for event in events)
         assert isinstance(error.value.partial_message, AssistantMessage)
+        assert error.value.partial_message.usage is None
         assert not any(isinstance(part, ToolCall) for part in error.value.partial_message.content)
         assert stream.result is None
         assert llm.get_last_usage() is None
@@ -344,6 +354,46 @@ async def test_concurrent_calls_isolate_inputs_results_and_events():
         assert second.arguments
         assert streams[0].result.to_wire() == saved
         assert streams[0].result is not streams[1].result
+        assert all(body.closed for body in sdk.bodies)
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("cache", [False, True])
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_reply_usage_is_not_sent_when_replaying_middleware_history(
+    protocol, cache, streaming
+):
+    provider, model = profiles(protocol)
+    with LocalSDK(protocol, wire_frames(protocol, stream_events(protocol), 37)) as sdk:
+        llm = MyLLM(
+            provider=provider,
+            model=model,
+            stdio_protocol="middleware",
+            enable_message_cache=cache,
+        )
+
+        async def complete(messages):
+            result = await llm.generate(messages=messages, stream=streaming)
+            if streaming:
+                async with result:
+                    async for _ in result:
+                        pass
+                result = result.result
+            return result
+
+        question = UserMessage("user", [TextContent("first")])
+        first = await complete([question])
+        assert first.usage.input == 1
+        first.usage.input = 999
+        before = deepcopy(first.to_wire())
+        followup = UserMessage("user", [TextContent("next")])
+        second = await complete([first, followup] if cache else [question, first, followup])
+        assert second.usage.input == 1
+        assert first.to_wire() == before
+        native = json.loads(sdk.requests[-1].content)
+        assert all(
+            "usage" not in message for message in native.get("input", native.get("messages"))
+        )
         assert all(body.closed for body in sdk.bodies)
 
 

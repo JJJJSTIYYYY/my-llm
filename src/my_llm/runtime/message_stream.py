@@ -25,6 +25,9 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
             iteration starts. Early close and cancellation preserve accumulated
             content and omit all tool calls.
             Save this result as conversation history.
+            A successfully completed middleware result carries request-owned usage;
+            early-close/cancellation results have usage=None. Native results keep
+            their protocol-specific representation.
     """
 
     def __init__(

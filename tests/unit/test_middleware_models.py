@@ -180,6 +180,7 @@ def test_all_message_fields_survive_roundtrip(model, role, content):
         "name": "named-message",
         "protocol": "example",
         "item": identity(),
+        "usage": Usage(input=4, output=2, total=6, cached=0, reasoning=1),
     }
     if model is ToolMessage:
         supplied["call_id"] = "call-3"
@@ -191,6 +192,18 @@ def test_all_message_fields_survive_roundtrip(model, role, content):
     assert restored.origin.path == original.origin.path
     assert restored.origin.value is original.origin.value
     assert restored.to_wire() == original.to_wire()
+
+
+def test_message_usage_roundtrip_owns_counters_and_does_not_add_unreported_usage():
+    original = AssistantMessage("assistant", [TextContent("answer")], usage=Usage(total=7))
+    wire = original.to_wire()
+    restored = messages_from_wire([wire])[0]
+    assert restored.usage == Usage(total=7)
+    assert restored.usage is not original.usage
+    restored.usage.total = 9
+    assert original.usage.total == wire["usage"]["total"] == 7
+    assert AssistantMessage("assistant").usage is None
+    assert "usage" not in AssistantMessage("assistant").to_wire()
 
 
 @pytest.mark.parametrize("content", [[], [TextContent("first"), TextContent("second")]])
@@ -278,11 +291,31 @@ def test_all_function_tool_fields_survive_roundtrip(strict):
 
 
 def test_all_usage_fields_survive_roundtrip():
-    supplied = {"input": 10, "output": 20, "total": 30, "cached": 4, "reasoning": 5}
+    supplied = {
+        "input": 10,
+        "output": 20,
+        "total": 30,
+        "cached": 4,
+        "reasoning": 5,
+        "cache_write": 6,
+    }
     assert_fields_exercised(Usage, supplied)
     original = Usage(**supplied)
     assert Usage.from_record(original.to_record()) == original
     assert Usage.from_record(Usage().to_record()) == Usage()
+
+
+def test_stream_usage_roundtrip_preserves_flat_counters_and_ownership():
+    import json
+
+    original = Usage(input=10, output=7, cached=3, cache_write=5)
+    batch = StreamBatch("anthropic", [{"type": "usage", "usage": original}])
+    wire = json.loads(json.dumps(batch.to_wire()))
+    assert wire["events"][0]["usage"] == {"input": 10, "output": 7, "cached": 3, "cache_write": 5}
+    restored = stream_from_wire([wire])[0].events[0]["usage"]
+    assert restored == original and restored is not original
+    restored.input = 12
+    assert original.input == wire["events"][0]["usage"]["input"] == 10
 
 
 OPERATIONS = [
@@ -292,7 +325,7 @@ OPERATIONS = [
         "path": ("extension", "session"),
         "values": {"provider_field": {"nested": [False, None]}, "created_at": 123},
     },
-    {"type": "usage", "usage": {"input": {"base": 4}, "output": {"base": 2}}},
+    {"type": "usage", "usage": {"input": 4, "output": 2}},
     {
         "type": "snapshot",
         "blocks": [{"ref": ("text", 0, 0), "block": {"type": "text", "text": "done"}}],
@@ -324,7 +357,10 @@ def test_internal_stream_operations_are_preserved_without_dto_reconstruction(ope
     wire = {"type": "batch", "protocol": "example", "events": [operation]}
     restored = stream_from_wire([wire])[0]
     assert restored.protocol == "example"
-    assert restored.events == [operation]
+    if operation["type"] == "usage":
+        assert restored.events == [{"type": "usage", "usage": Usage(input=4, output=2)}]
+    else:
+        assert restored.events == [operation]
     assert restored.to_wire() == wire
 
 

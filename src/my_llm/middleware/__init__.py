@@ -25,8 +25,8 @@ from my_llm.middleware.protocol import (
 from my_llm.middleware.stream import (
     MessageEvent,
     StreamBlock,
-    Usage,
 )
+from my_llm.middleware.usage import Usage
 
 __all__ = [
     "AssistantMessage",

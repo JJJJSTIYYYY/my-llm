@@ -113,6 +113,7 @@ async def test_representation_matrix(monkeypatch, protocol, stdio, streaming, ca
             total=None if protocol == "anthropic" else 3,
             cached=0 if protocol == "openai_responses" else None,
             reasoning=0 if protocol == "openai_responses" else None,
+            cache_write=0 if protocol == "openai_responses" else None,
         )
     assert messages == original
     assert len(clients) == 2 and all(c.closed and c.upstream.closed for c in clients)

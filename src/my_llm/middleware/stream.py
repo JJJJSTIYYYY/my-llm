@@ -12,72 +12,35 @@ from my_llm.middleware.models import (
     content_from_validated_wire,
     messages_from_validated_wire,
 )
-from my_llm.middleware.usage import normalize_usage
+from my_llm.middleware.usage import Usage
 from my_llm.middleware.validation import validate_events, validate_operations
 from my_llm.utils.data import capture
-
-
-@dataclass(slots=True)
-class Usage:
-    input: int | None = None
-    output: int | None = None
-    total: int | None = None
-    cached: int | None = None
-    reasoning: int | None = None
-
-    @classmethod
-    def from_record(cls, value: dict | Usage | None) -> Usage | None:
-        """Flatten reported usage groups into a new Usage model, preserving absent counters."""
-        if value is None:
-            return None
-        if isinstance(value, cls):
-            value = value.to_record()
-        if isinstance(value, dict) and not value:
-            return cls()
-        value = normalize_usage(value)
-        if value is None:
-            return None
-
-        def count(name):
-            """Read one flat or grouped usage counter, including additive counts."""
-            group = value.get(name)
-            if isinstance(group, int):
-                return group
-            if not isinstance(group, dict) or not isinstance(group.get("base"), int):
-                return None
-            return group["base"] + sum(group.get("add", {}).values())
-
-        incoming, outgoing = count("input"), count("output")
-        total = value.get("total")
-        return cls(incoming, outgoing, total, value.get("cached"), value.get("reasoning"))
-
-    def to_record(self) -> dict:
-        """Project reported usage counters into canonical base-count groups."""
-        result = {}
-        for name in ("input", "output"):
-            if (value := getattr(self, name)) is not None:
-                result[name] = {"base": value}
-        for name in ("total", "cached", "reasoning"):
-            if (value := getattr(self, name)) is not None:
-                result[name] = value
-        return result
 
 
 @dataclass(slots=True)
 class StreamBatch(ProtocolValue):
     """Encoder operations for the state machine, separate from public MessageEvent.
 
-    Operations are owned by the encoder and carried without reinterpreting their
-    metadata or constructing models for incomplete block patches. Wire projections
-    borrow these operations within the conversion pipeline.
+    Operations are owned by the encoder, with Usage values retained as models.
+    Incomplete block patches remain dictionaries. Wire projections serialize token
+    accounting only at the boundary; live conversion borrows events directly.
     """
 
     protocol: str
     events: list[dict]
 
     def to_wire(self) -> dict:
-        """Expose the batch envelope while borrowing its already-owned operations."""
-        return {"type": "batch", "protocol": self.protocol, "events": self.events}
+        """Project accounting models to flat records; borrow other operation payloads."""
+        return {
+            "type": "batch",
+            "protocol": self.protocol,
+            "events": [
+                {**event, "usage": event["usage"].to_record()}
+                if event.get("type") == "usage" and isinstance(event.get("usage"), Usage)
+                else event
+                for event in self.events
+            ],
+        }
 
 
 @dataclass(slots=True)
@@ -108,8 +71,9 @@ class MessageEvent(ProtocolValue):
 
     Text/reasoning deltas use ``field`` and ``value``. A ``tool`` event holds a
     complete ToolCall in ``block`` and arrives only after source EOF. ``finish``
-    contains the completed assistant history in ``messages``. Usage is available
-    separately through MyLLM.get_last_usage(). Each event owns its mutable values.
+    contains the completed assistant history in ``messages``. Request usage is
+    available on the final middleware stream.result, after successful exhaustion;
+    events do not publish it. Each event owns its mutable values.
 
     ``protocol`` identifies the source protocol. On ``finish``, ``output_blocks``
     retains finalized indexed content and ``metadata`` carries only the source
@@ -184,6 +148,17 @@ class MessageEvent(ProtocolValue):
 
 
 def stream_from_wire(values: list) -> list[StreamBatch]:
-    """Check core operations; optional accounting/metadata is parsed by runtime handlers."""
+    """Check operations and restore serialized usage; keep already-typed counters."""
     validate_operations(values, tolerate_auxiliary=True)
-    return [StreamBatch(value["protocol"], value["events"]) for value in values]
+    return [
+        StreamBatch(
+            value["protocol"],
+            [
+                {**event, "usage": Usage.from_record(event.get("usage"))}
+                if event.get("type") == "usage" and not isinstance(event.get("usage"), Usage)
+                else event
+                for event in value["events"]
+            ],
+        )
+        for value in values
+    ]

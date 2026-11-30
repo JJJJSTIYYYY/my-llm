@@ -37,7 +37,8 @@ from my_llm.codec.shared.input import (
     message_feedback,
 )
 from my_llm.codec.shared.options import PreparedOptions
-from my_llm.codec.shared.stream import counts, events
+from my_llm.codec.shared.stream import events
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile, validate_max_tokens
 
 
@@ -388,22 +389,22 @@ class ChatCompletionsDecoder(BaseDecoder):
                 tool_chunk = value
         return result
 
-    def usage(self, value: dict | None) -> dict | None:
-        """Render canonical token counters in the Chat Completions usage format."""
+    def usage(self, value: Usage | None) -> dict | None:
+        """Render Usage fields in the Chat Completions accounting format."""
         if value is None:
             return None
-        input_tokens, output_tokens, total, cached, cache_write, reasoning = counts(value)
-        if input_tokens is None or output_tokens is None:
+        if value.input is None or value.output is None:
             return None
+        total = value.total if value.total is not None else value.input + value.output
         result = {
-            "prompt_tokens": input_tokens,
-            "completion_tokens": output_tokens,
+            "prompt_tokens": value.input,
+            "completion_tokens": value.output,
             "total_tokens": total,
         }
-        if cached is not None:
-            result["prompt_tokens_details"] = {"cached_tokens": cached}
-        if reasoning is not None:
-            result["completion_tokens_details"] = {"reasoning_tokens": reasoning}
+        if value.cached is not None:
+            result["prompt_tokens_details"] = {"cached_tokens": value.cached}
+        if value.reasoning is not None:
+            result["completion_tokens_details"] = {"reasoning_tokens": value.reasoning}
         return result
 
     def _envelope(self, **parameters: Any) -> dict:

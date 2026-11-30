@@ -13,7 +13,7 @@ encoder 负责原生投影，decoder 负责目标表达，Transport 只执行 SD
 | 模型 | 完整字段 | 语义与归属 |
 | --- | --- | --- |
 | `ProtocolMiddleWare` | `messages`、`tools`、`stream`、`usage` | 通用转换容器；未提供为 `None`，显式空集合保留；`stream: list[MessageEvent]`，字典投影键为 `chunks` |
-| `Message` | `role`、`content`、`name`、`protocol`、`item`、`origin` | `role/content` 通用；`name` 由 Chat 表达；`protocol` 标识来源；`item` 为可选源项身份；`origin` 属运行时定位 |
+| `Message` | `role`、`content`、`name`、`protocol`、`item`、`origin`、`usage` | `role/content` 通用；`name` 由 Chat 表达；`protocol` 标识来源；`item` 为可选源项身份；`origin` 属运行时定位；`usage` 为请求独立的记账元数据 |
 | `UserMessage` | 继承 `Message` 全部字段，无新增字段 | `role=user`；有序文本和图片 |
 | `InstructionMessage` | 继承 `Message` 全部字段，无新增字段 | `role=system / developer`；有序文本 |
 | `AssistantMessage` | 继承 `Message` 全部字段，无新增字段 | `role=assistant`；有序文本、思维和工具调用 |
@@ -27,7 +27,7 @@ encoder 负责原生投影，decoder 负责目标表达，Transport 只执行 SD
 | `FunctionTool` | `name`、`description`、`parameters`、`strict`、`origin` | 通用函数声明；`parameters: JsonObject` 保留应用 Schema；三种内置协议均保留 `strict` |
 | `StreamBlock` | `index`、`block`、`source_ref` | 终态内容块及源引用，由公开完成事件携带 |
 | `MessageEvent` | `type`、`index`、`source_ref`、`block`、`tool_index`、`field`、`value`、`reason`、`messages`、`protocol`、`metadata`、`output_blocks` | 通用公开事件；工具调用完整，终态携带具体消息模型；各类型的有效字段见[使用指南](../guides/middleware-io.md#流式输出) |
-| `Usage` | `input`、`output`、`total`、`cached`、`reasoning` | 通用可选整数；缺失不填零；附加计数由 encoder 归入对应总量 |
+| `Usage` | `input`、`output`、`total`、`cached`、`cache_write`、`reasoning` | 通用可选非负整数；缺失不填零；附加计数由 encoder 归入 input，同时独立保留缓存读写计数 |
 | `Origin` | `path`、`value` | 运行时错误定位；路径与来源引用按只读使用，不枚举未知字段 |
 
 消息和所有内容块至多各有一个 `item: ItemIdentity | None`。消息级身份描述整个源消息项，
@@ -157,8 +157,13 @@ transport、adaptor；注册快照不受后续注册影响。stdio / upstream �
 进程级缓存不保存消息、图片、工具参数、原始响应、损失、hook、Profile 或 SDK 客户端。
 可选消息缓存单独按实例持有已翻译历史，不改变这一进程级规则。
 SDK 客户端由每次生成调用独立持有，响应正常结束、提前关闭、异常或取消后释放。
-`get_last_usage()` 返回实例用量记录的独立副本；成功发布及异常清理规则见
-[用量契约](../reference/api.md#语义损失与-usage)，非流式结果不携带 usage。
+`Message.usage` 保存请求独立的记账元数据；序列化保留，原生历史翻译不发送。
+`Usage` 与 wire 序列化定义在 `middleware/usage.py`，消息模型与流模块共用。
+源 Encoder 直接构造 `Usage`，流状态只覆盖本次更新中非 None 的计数，目标 Decoder
+直接读取模型字段并解释目标原生默认值；内部没有第二套分组计数字典。
+仅 wire 序列化将模型投影为扁平字段，读取时恢复 `Usage`；实时流路径不经过这一序列化往返。
+`get_last_usage()` 返回实例记录的独立副本，在并发下不可靠；成功发布及异常清理规则见
+[用量契约](../reference/api.md#语义损失与-usage)。
 
 ## 验证依据
 

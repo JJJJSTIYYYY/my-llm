@@ -1,40 +1,65 @@
-"""Tolerant normalization of optional token accounting."""
+"""Shared token accounting carried as Usage throughout the conversion pipeline."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, fields
 
 
-def normalize_usage(value: object) -> dict | None:
-    """Return known nonnegative integer counters, or None for malformed usage.
+@dataclass(slots=True)
+class Usage:
+    """Reported token counters shared by encoders, stream state and decoders.
 
-    A malformed known field invalidates this sample. Unknown fields are ignored;
-    absent counters stay absent and booleans are never accepted as token counts.
+    All counters are optional nonnegative integers; booleans are not counts.
+    input includes protocol-defined cache additions, while cached and cache_write
+    retain their independently reported portions. total remains None when absent.
+    Native decoders own any protocol-specific total defaults.
+
+    Models are mutable. Message results, stream state and instance accessors own
+    independent copies. to_record/from_record are flat serialization boundaries,
+    not an intermediate representation used while generating or converting.
     """
-    if not isinstance(value, dict):
-        return None
-    result = {}
-    for name in ("input", "output", "total", "cached", "cache_write", "reasoning"):
-        item = value.get(name)
-        if item is None:
-            continue
-        if name in ("input", "output"):
-            if isinstance(item, int) and not isinstance(item, bool) and item >= 0:
-                result[name] = {"base": item}
-                continue
-            if not isinstance(item, dict):
-                return None
-            base, additions = item.get("base"), item.get("add", {})
-            if (
-                not isinstance(base, int)
-                or isinstance(base, bool)
-                or base < 0
-                or not isinstance(additions, dict)
-                or any(
-                    not isinstance(n, int) or isinstance(n, bool) or n < 0
-                    for n in additions.values()
-                )
+
+    input: int | None = None
+    output: int | None = None
+    total: int | None = None
+    cached: int | None = None
+    reasoning: int | None = None
+    cache_write: int | None = field(default=None, kw_only=True)
+
+    def __post_init__(self) -> None:
+        """Reject malformed counters when constructing a Usage value."""
+        for counter in fields(self):
+            value = getattr(self, counter.name)
+            if value is not None and (
+                not isinstance(value, int) or isinstance(value, bool) or value < 0
             ):
-                return None
-            result[name] = {"base": base, **({"add": dict(additions)} if additions else {})}
-        elif not isinstance(item, int) or isinstance(item, bool) or item < 0:
+                raise ValueError(f"{counter.name} must be a nonnegative integer or None")
+
+    @classmethod
+    def from_record(cls, value: dict | None) -> Usage | None:
+        """Read a flat serialized record; malformed optional accounting returns None.
+
+        Unknown keys are ignored and absent fields stay None. An empty record
+        restores an empty Usage model. Grouped or native protocol counts are not
+        accepted here; native formats belong to their protocol encoders.
+        """
+        if not isinstance(value, dict):
             return None
-        else:
-            result[name] = item
-    return result or None
+        try:
+            return cls(
+                **{
+                    counter.name: value[counter.name]
+                    for counter in fields(cls)
+                    if counter.name in value
+                }
+            )
+        except ValueError:
+            return None
+
+    def to_record(self) -> dict[str, int]:
+        """Serialize reported counters as flat fields, omitting None values."""
+        return {
+            counter.name: value
+            for counter in fields(self)
+            if (value := getattr(self, counter.name)) is not None
+        }

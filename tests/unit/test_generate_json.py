@@ -588,19 +588,18 @@ async def test_retry_returns_latest_nonempty_business_call_group(
 @pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses", "anthropic"])
 @pytest.mark.parametrize("use_tools", [False, True])
 @pytest.mark.parametrize("cache", [False, True])
-async def test_retry_succeeds_and_sums_usage(monkeypatch, protocol, use_tools, cache):
-    llm = make_llm(protocol, "openai_chat", tools=use_tools, cache=cache)
+@pytest.mark.parametrize("stdio", ["openai_chat", "middleware"])
+async def test_retry_succeeds_and_sums_usage(monkeypatch, protocol, use_tools, cache, stdio):
+    llm = make_llm(protocol, stdio, tools=use_tools, cache=cache)
     clients = [
         FakeClient(response_events(protocol, tools=False, text="not JSON")),
         FakeClient(response_events(protocol, tools=use_tools)),
     ]
     parameters = install_attempts(monkeypatch, llm, clients)
-    assert structured_object(
-        await llm.generate_json(
-            messages=inputs("openai_chat"), schema=SCHEMA, max_retries=3, max_tokens=512
-        ),
-        llm.stdio_protocol,
-    ) == {"city": "上海"}
+    result = await llm.generate_json(
+        messages=inputs(stdio), schema=SCHEMA, max_retries=3, max_tokens=512
+    )
+    assert structured_object(result, llm.stdio_protocol) == {"city": "上海"}
     assert len(parameters) == 2
     assert all(p["max_retries"] == 7 for p in parameters)
     assert "Previous structured output attempts failed" in str(clients[1].requests)
@@ -610,6 +609,11 @@ async def test_retry_succeeds_and_sums_usage(monkeypatch, protocol, use_tools, c
     usage = llm.get_last_usage()
     assert (usage.input, usage.output) == (2, 4)
     assert usage.total == (None if protocol == "anthropic" else 6)
+    if stdio == "middleware":
+        assert result.usage == usage
+        assert result.usage is not usage
+        result.usage.input = 42
+        assert llm.get_last_usage().input == 2
     usage.input = 999
     assert llm.get_last_usage().input == 2
 
@@ -915,6 +919,44 @@ async def test_retry_usage_sums_all_reported_counters(monkeypatch):
         llm.stdio_protocol,
     ) == {"ok": True}
     assert llm.get_last_usage() == Usage(input=20, output=40, total=60, cached=7, reasoning=10)
+
+
+@pytest.mark.parametrize("protocol", ["openai_responses", "anthropic"])
+async def test_retry_usage_preserves_cache_writes_without_double_counting_input(
+    monkeypatch, protocol
+):
+    llm = make_llm(protocol, "middleware", tools=False)
+    clients = []
+    for text, cached, written in [("invalid", 3, 2), ('{"city":"上海"}', 4, 5)]:
+        events = response_events(protocol, tools=False, text=text)
+        if protocol == "openai_responses":
+            events[-1]["response"]["usage"].update(
+                input_tokens=10,
+                output_tokens=7,
+                total_tokens=17,
+                input_tokens_details={"cached_tokens": cached, "cache_write_tokens": written},
+            )
+        else:
+            events[0]["message"]["usage"].update(
+                input_tokens=2,
+                cache_read_input_tokens=cached,
+                cache_creation_input_tokens=written,
+            )
+            events[-2]["usage"]["output_tokens"] = 7
+        clients.append(FakeClient(events))
+    install_attempts(monkeypatch, llm, clients)
+    result = await llm.generate_json(
+        messages=inputs("middleware"), schema=SCHEMA, max_retries=1, max_tokens=512
+    )
+    assert result.usage == Usage(
+        input=20 if protocol == "openai_responses" else 18,
+        output=14,
+        total=34 if protocol == "openai_responses" else None,
+        cached=7,
+        reasoning=0 if protocol == "openai_responses" else None,
+        cache_write=7,
+    )
+    assert result.usage == llm.get_last_usage()
 
 
 @pytest.mark.parametrize(

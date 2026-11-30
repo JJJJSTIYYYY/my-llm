@@ -36,7 +36,7 @@ from tests.performance.workloads import profiles
 
 
 async def generate_delta(llm, messages, tools, streaming):
-    """Replay result after exhaustion and compare it with the finish projection."""
+    """Replay result after exhaustion and compare its content with the finish projection."""
     response = await llm.generate(messages=messages, tools=tools, stream=streaming)
     if not streaming:
         native = response if isinstance(response, list) else [response]
@@ -68,7 +68,9 @@ async def generate_delta(llm, messages, tools, streaming):
     assert result is not None
     completed = result if isinstance(result, list) else [result]
     if llm.stdio_protocol == "middleware":
-        assert [message.to_wire() for message in completed] == [
+        assert result.usage == llm.get_last_usage()
+        assert all(message.usage is None for message in finish.messages)
+        assert [replace(message, usage=None).to_wire() for message in completed] == [
             message.to_wire() for message in finish.messages
         ]
     else:

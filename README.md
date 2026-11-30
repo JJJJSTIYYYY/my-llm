@@ -37,7 +37,7 @@ OpenAI Chat 格式输入 → 任意协议 API → OpenAI Chat 格式输出
 | 多模态转换 | 支持文本、用户图片、工具结果图片、思维链及 usage；转换受[目标协议能力](docs/reference/configuration.md#跨协议请求的处理边界)限制。 |
 | 语义损失处理 | 已支持内容无法表达时默认抛 `SemanticLossError`，可选 `ignore` 或[双向 hook](docs/guides/semantic-loss.md) 补偿。 |
 | Profile 配置兼容 | 用 `InputParameter` / `OutputParameter` 配置字段路径与默认值，`Config` 控制行为；[适配服务与模型差异](docs/reference/configuration.md)。 |
-| 中间模型直连 | 显式 `stdio_protocol="middleware"`，直接用[中间模型](docs/guides/middleware-io.md)收发消息、工具与流事件。 |
+| 中间模型直连 | 显式 `stdio_protocol="middleware"`，直接用[中间模型](docs/guides/middleware-io.md)收发消息、工具与流事件，最终回复的 `usage` 保存本次用量。 |
 | 增量消息缓存 | 缓存已翻译的增量历史，连续重发相同批次不重复追加；开启后同实例串行使用，见[缓存约定](docs/reference/api.md#增量消息缓存)。 |
 | 异步与资源管理 | 关闭消息缓存时支持同实例并发；支持取消、提前退出和资源清理，见[架构职责](docs/design/architecture.md)。 |
 | 独立格式转换 | 无需调用模型，即可转换已支持的消息、工具和完整流事件列表。 |

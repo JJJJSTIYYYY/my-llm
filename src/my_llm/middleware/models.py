@@ -13,6 +13,7 @@ from jsonschema.validators import validator_for
 
 from my_llm.basic.exceptions import ConfigurationError, MessageValidationError
 from my_llm.basic.semantic_loss import originated
+from my_llm.middleware.usage import Usage
 from my_llm.middleware.validation import validate_content, validate_messages, validate_tools
 from my_llm.utils.data import capture
 from my_llm.utils.json_schema import json_schema_errors, object_json_schema
@@ -233,12 +234,21 @@ def content_from_validated_wire(
 
 @dataclass(slots=True)
 class Message(ProtocolValue):
+    """Typed conversation message with optional request-owned token counters.
+
+    usage is output accounting metadata, preserved by the wire projection but
+    excluded from upstream conversation content. It is None when unreported or
+    when generation did not complete successfully. Completed middleware JSON
+    results include reported counters accumulated across all attempts.
+    """
+
     role: str
     content: list[MessageContent] = dataclass_field(default_factory=list)
     name: str | None = None
     protocol: str | None = None
     item: ItemIdentity | None = None
     origin: Origin | None = dataclass_field(default=None, repr=False)
+    usage: Usage | None = dataclass_field(default=None, kw_only=True)
 
     def to_wire(self) -> dict:
         """Project the message envelope and typed content while retaining source metadata."""
@@ -246,6 +256,8 @@ class Message(ProtocolValue):
         for key in ("name", "protocol"):
             if (value := getattr(self, key)) is not None:
                 result[key] = value
+        if self.usage is not None:
+            result["usage"] = self.usage.to_record()
         return _located(_with_item(result, self.item), self.origin)
 
 
@@ -289,6 +301,8 @@ class ToolMessage(Message):
         }
         if self.protocol is not None:
             result["protocol"] = self.protocol
+        if self.usage is not None:
+            result["usage"] = self.usage.to_record()
         return _located(result, self.origin)
 
 
@@ -329,6 +343,7 @@ def messages_from_validated_wire(values: list, *, borrow: bool = False) -> list[
                     protocol,
                     _item(raw),
                     origin,
+                    usage=Usage.from_record(raw.get("usage")),
                 )
             )
 
@@ -350,6 +365,7 @@ def messages_from_validated_wire(values: list, *, borrow: bool = False) -> list[
                     _item(block),
                     block_origin,
                     call_id=block["tool_use_id"],
+                    usage=Usage.from_record(raw.get("usage")),
                 )
             )
         if content or not raw["content"]:

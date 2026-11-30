@@ -39,11 +39,11 @@ src/my_llm/
 │   └── json_schema.py          # 对象 Schema 转换与 JSON 文本提取
 ├── middleware/                 # SDK 无关的固定中间协议
 │   ├── models.py               # 消息、内容、工具及其 wire 投影
-│   ├── stream.py               # 流操作、公开事件、条目身份与用量
+│   ├── stream.py               # 流操作、公开事件与条目身份
+│   ├── usage.py                # 共用 Usage 模型与 wire 序列化
 │   ├── protocol.py             # 完整容器与类型化生成输入
 │   ├── validation.py           # 结构校验与公开完整流边界
-│   ├── history.py              # 工具调用关联与历史归一化
-│   └── usage.py                # 用量累积
+│   └── history.py              # 工具调用关联与历史归一化
 ├── profile/                    # 配置分层、声明分类、校验及实例快照
 ├── runtime/                    # 响应流与每次调用的状态
 │   ├── message_stream.py       # 公开异步流与关闭回调
@@ -194,7 +194,8 @@ Decoder.request 调用只读私有翻译钩子，将借入的中间叶交给最�
 离线公开 messages / tools 捕获独立 payload；流事件在借入可变数据处捕获。
 MessageStream.result 重复读取返回本调用同一结果对象；输出包含 hook 的原位修改，
 但 SDK 返回表示会在 hook 后构造，不能保证结果与 hook 的字典 draft 身份相同。
-get_last_usage 返回独立副本。
+middleware 最终消息的 usage 由本次流状态生成，JSON 成功结果使用本次尝试累计值，
+与实例记录相互独立。get_last_usage 返回实例记录副本，在并发下不可靠。
 
 根 Schema 计划委派 message_path / tool_path 叶，由 filter_messages / filter_tools 过滤一次；
 三种内置协议的消息过滤共用基类外层循环，各协议在 _filter_message 中处理一条消息。
@@ -296,7 +297,7 @@ JSON 输出处理借用本次状态已经验证的中间层草稿，不提前复
 没有可关联合成调用时使用系统反馈。缓存对相同原始批次去重，重试消息不会进入缓存。
 每次尝试使用独立 `StreamState` 与客户端。
 业务层收集 JSON Schema 的全部结构/约束错误及组合分支原因，只重试 JSON/工具/Schema 输出验证失败，按字段累加每次状态中实际报告的 `Usage`，
-只在最终成功后通过 `get_last_usage()` 发布累计值；每轮业务调用入口先清空记录，失败不再写入。
+只在最终成功后通过 middleware 回复的 `usage` 与实例访问器发布累计值；每轮业务调用入口先清空实例记录，失败不再写入。
 这包括 JSON 校验耗尽重试、首次或重试准备失败、执行错误和取消，详见 [API 契约](../reference/api.md)。该累计不读取实例上次用量作为输入，
 避免串入之前的调用或并发任务的用量。缺失值保持未知，不进行估算。
 

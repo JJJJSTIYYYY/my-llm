@@ -45,10 +45,8 @@ def test_invalid_native_counter_or_nested_details_return_empty(protocol, usage):
         {"cached": False},
     ],
 )
-def test_invalid_canonical_usage_is_empty_at_all_public_projections(value):
+def test_invalid_serialized_usage_is_empty_at_the_wire_boundary(value):
     assert Usage.from_record(value) is None
-    for protocol in PROTOCOLS:
-        assert MyCodec()._codecs[protocol].decoder.usage(value) is None
     state = StreamState("demo")
     state.feed([{"type": "usage", "usage": value}])
     assert state.usage is None

@@ -2,11 +2,12 @@
 
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import fields
 from functools import wraps
 from math import isfinite
 from typing import NamedTuple
 
-from my_llm.middleware.usage import normalize_usage
+from my_llm.middleware.usage import Usage
 from my_llm.utils.data import capture, dictionary_views
 
 
@@ -16,7 +17,12 @@ def optional_usage(method):
     @wraps(method)
     def convert(self, value):
         try:
-            return method(self, value)
+            result = method(self, value)
+            if result is not None and any(
+                getattr(result, counter.name) is not None for counter in fields(Usage)
+            ):
+                return result
+            return None
         except Exception:
             return None
 
@@ -121,7 +127,7 @@ def encode_batch(
     operations: list[dict],
     protocol: str,
     *,
-    usage: Callable[[dict | None], dict | None],
+    usage: Callable[[dict | None], Usage | None],
 ) -> dict:
     """Translate token counts before grouping recognized stream operations."""
     for operation in operations:
@@ -150,65 +156,3 @@ def events(chunks: list):
             yield from events(operations(chunk))
         else:
             yield chunk
-
-
-def compact(value):
-    """Recursively omit None-valued dictionary fields from a usage record."""
-    if isinstance(value, dict):
-        return {key: compact(child) for key, child in value.items() if child is not None}
-    return value
-
-
-def record(
-    *,
-    input_base=None,
-    input_add=None,
-    output_base=None,
-    output_add=None,
-    total=None,
-    cached=None,
-    cache_write=None,
-    reasoning=None,
-):
-    """Build canonical usage groups while preserving unreported counters as absent."""
-    return normalize_usage(
-        compact(
-            {
-                "input": {"base": input_base, "add": input_add} if input_base is not None else None,
-                "output": {"base": output_base, "add": output_add}
-                if output_base is not None
-                else None,
-                "total": total,
-                "cached": cached,
-                "cache_write": cache_write,
-                "reasoning": reasoning,
-            }
-        )
-    )
-
-
-def counts(value):
-    """Return flattened usage totals, deriving total only when both token groups are known."""
-
-    value = normalize_usage(value)
-    if value is None:
-        return (None,) * 6
-
-    def group(name):
-        """Sum one reported base count and its additive counters."""
-        data = value.get(name, {})
-        base = data.get("base")
-        return base + sum(data.get("add", {}).values()) if base is not None else None
-
-    incoming, outgoing = group("input"), group("output")
-    total = value.get("total")
-    if total is None and incoming is not None and outgoing is not None:
-        total = incoming + outgoing
-    return (
-        incoming,
-        outgoing,
-        total,
-        value.get("cached"),
-        value.get("cache_write"),
-        value.get("reasoning"),
-    )

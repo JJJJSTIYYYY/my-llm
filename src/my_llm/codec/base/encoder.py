@@ -9,6 +9,7 @@ from my_llm.cache.compiled_cache import validate_values
 from my_llm.codec.shared.conversion import match_all
 from my_llm.middleware.models import FunctionTool, Message, messages_from_wire, tools_from_wire
 from my_llm.middleware.stream import StreamBatch, stream_from_wire
+from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import Omit, OutputParameter
 from my_llm.utils.data import dictionaries, dictionary_views, read
@@ -231,6 +232,6 @@ class BaseEncoder(ABC):
         ...
 
     @abstractmethod
-    def usage(self, value: dict | None) -> dict | None:
-        """Return intermediate token accounting from native usage, or None if absent."""
+    def usage(self, value: dict | None) -> Usage | None:
+        """Parse native accounting into Usage, or None if absent or malformed."""
         ...

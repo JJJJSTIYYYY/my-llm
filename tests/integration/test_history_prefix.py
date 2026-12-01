@@ -30,7 +30,7 @@ from tests.helpers.generation_history import (
 from tests.helpers.profiles import config
 from tests.helpers.protocols import PROTOCOLS
 from tests.helpers.schema import validate_request
-from tests.helpers.tool_images import image_references
+from tests.helpers.tool_images import image_messages, image_references
 from tests.performance.transport import LocalSDK, wire_frames
 from tests.performance.workloads import profiles
 
@@ -118,22 +118,11 @@ def assert_tool_history(protocol, messages, expected_ids):
     assert sorted(results) == sorted(expected_ids)
 
 
-def assert_prefix_behavior(upstream, current, previous, unstable):
+def assert_prefix_behavior(upstream, current, previous):
     old = request_history(upstream, previous)
     new = request_history(upstream, current)
     assert current.get("system") == previous.get("system")
-    if unstable:
-        # Image hashes stay fixed, but the hook relocates the image message to
-        # the end of each complete request. Record that remaining raw mismatch.
-        assert new[: len(old)] != old
-        old_refs = {ref for message in old for ref in image_references(message)}
-        new_refs = {ref for message in new for ref in image_references(message)}
-        assert len(old_refs) == len(new_refs) == 2
-        assert old_refs == new_refs
-        assert new[-1] == old[-1]
-        assert new[: len(old) - 1] == old[:-1]
-    else:
-        assert new[: len(old)] == old
+    assert new[: len(old)] == old
 
 
 @pytest.mark.parametrize("upstream", PROTOCOLS)
@@ -147,7 +136,6 @@ async def test_generate_history_prefix_behavior(upstream, stdio, modes, scenario
         model = replace(model, should_feedback_reasoning_item=config("none"))
     messages = initial_history(stdio, scenario)
     compensate = scenario == "tool-images" and upstream == "openai_chat" and stdio != "openai_chat"
-    unstable = compensate and not cached
     tools = (
         declarations(stdio)
         if scenario
@@ -214,7 +202,7 @@ async def test_generate_history_prefix_behavior(upstream, stdio, modes, scenario
             for previous in observations:
                 previous_history = request_history(upstream, previous)
                 assert len(current) > len(previous_history)
-                assert_prefix_behavior(upstream, request, previous, unstable)
+                assert_prefix_behavior(upstream, request, previous)
             observations.append(request)
             if scenario == "reasoning-not-replayed":
                 assert "old-plan" not in rendered
@@ -292,7 +280,7 @@ async def test_compensation_from_first_request_to_second_round(
                     if message.get("reasoning_content")
                 ] == ["old-plan"]
             if has_images:
-                assert len(image_references(draft["messages"][-1])) == 2
+                assert len(image_references(image_messages(draft["messages"])[0])) == 2
             compensated.append(deepcopy(draft))
 
         llm = MyLLM(
@@ -324,9 +312,7 @@ async def test_compensation_from_first_request_to_second_round(
                 messages = tail if cached else [*messages, *tail]
             else:
                 assert len(request["messages"]) > len(first["messages"])
-                assert_prefix_behavior(
-                    "openai_chat", request, first, unstable=has_images and not cached
-                )
+                assert_prefix_behavior("openai_chat", request, first)
                 assert json.dumps(request, ensure_ascii=False).count("answer-0 / 上海 / 😀") == 1
         assert len(sdk.requests) == 2
         assert len(compensated) == (1 if cached else 2)
@@ -369,7 +355,7 @@ async def test_reasoning_feedback_uses_completed_messages(
             request = json.loads(sdk.requests[-1].content)
             validate_request(upstream, request)
             for previous in observations:
-                assert_prefix_behavior(upstream, request, previous, unstable=False)
+                assert_prefix_behavior(upstream, request, previous)
             for index in range(round_index):
                 retained = feedback == "always" or feedback == "when_tool_calls" and index < 2
                 assert (f"plan-{index}" in json.dumps(request)) is retained

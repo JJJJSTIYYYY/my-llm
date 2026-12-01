@@ -31,6 +31,11 @@ def image_references(message):
     return IMAGE_REFERENCE.findall(str(message["content"]))
 
 
+def image_messages(messages):
+    """Select relocated tool images or their referenced unsupported placeholders."""
+    return [m for m in messages if m["role"] == "user" and image_references(m)]
+
+
 def picture_history():
     return [
         {

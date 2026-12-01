@@ -13,6 +13,7 @@ from tests.helpers.schema import validate_request
 from tests.helpers.tool_images import (
     HOOKS,
     consume,
+    image_messages,
     request_history,
     responses_history,
 )
@@ -59,12 +60,12 @@ async def test_relocated_images_survive_retry_and_incremental_requests(target, s
         )
         await generate(batch, streaming=stream)
         first = json.loads(sdk.requests[-1].content)
-        image_message = request_history(first)[-1]
+        image_message = image_messages(request_history(first))[0]
         assert image_message["role"] == "user"
         assert "aW1hZ2U=" in str(image_message)
         # Hook-draft ownership is independent from the cached repair.
         key = "messages"
-        drafts[-1][key][-1].clear()
+        image_messages(drafts[-1][key])[0].clear()
         await generate(batch, streaming=stream)
         retry = json.loads(sdk.requests[-1].content)
         assert request_history(retry) == request_history(first)
@@ -79,7 +80,7 @@ async def test_relocated_images_survive_retry_and_incremental_requests(target, s
                 item["call_id"] = "second-call"
         await generate(next_batch, streaming=stream)
         final = json.loads(sdk.requests[-1].content)
-        assert request_history(final)[-1] == image_message
+        assert image_messages(request_history(final))[-1] == image_message
         assert str(request_history(final)).count("aW1hZ2U=") == 2
         assert batch == before
         for request in sdk.requests:

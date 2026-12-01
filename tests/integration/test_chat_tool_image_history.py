@@ -14,6 +14,7 @@ from tests.helpers.tool_images import (
     IMAGE_REFERENCE,
     configured_llm,
     consume,
+    image_messages,
     image_references,
 )
 from tests.performance.transport import LocalSDK, wire_frames
@@ -121,10 +122,12 @@ async def test_hook_preserves_complete_parallel_tool_groups_on_wire_and_cached_r
             await consume(result)
         body = wire_request(chat_sdk)
         assert_chat_tool_sequence(body["messages"])
-        assert image_urls(body["messages"][-1]) == [
+        images = image_messages(body["messages"])
+        assert len(images) == rounds
+        assert [url for message in images for url in image_urls(message)] == [
             f"https://example.test/{key}.png" for key in result_ids
         ]
-        references = image_references(body["messages"][-1])
+        references = [ref for message in images for ref in image_references(message)]
         assert len(references) == len(set(references)) == len(result_ids)
         tools = {m["tool_call_id"]: m for m in body["messages"] if m["role"] == "tool"}
         for reference, call_id in zip(references, result_ids, strict=True):
@@ -142,6 +145,63 @@ async def test_hook_preserves_complete_parallel_tool_groups_on_wire_and_cached_r
     assert snapshots
     for messages in snapshots:
         assert_chat_tool_sequence(messages)
+    assert batch == before
+
+
+@pytest.mark.parametrize("source", ["anthropic", "openai_responses"])
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("vision", [False, True])
+@pytest.mark.parametrize("last_result", ["image", "text", "empty"])
+async def test_image_message_follows_whole_tool_block_before_existing_tail(
+    chat_sdk, source, cached, vision, last_result
+):
+    results = result_messages(source, ["a", "b", "c"])
+    if last_result != "image":
+        content = [{"type": "text", "text": "last result"}] if last_result == "text" else []
+        if source == "anthropic":
+            results[-1]["content"][0]["content"] = content
+        else:
+            results[-1]["output"] = [
+                {"type": "input_text", "text": part["text"]} for part in content
+            ]
+    batch = [
+        *call_messages(source, ["a", "b", "c"]),
+        *results,
+        {"role": "user", "content": "existing question"},
+        {"role": "assistant", "content": "existing answer"},
+    ]
+    before = deepcopy(batch)
+    llm = configured_llm(
+        "openai_chat", source, cached, supports_vision=Config(default_value=vision)
+    )
+    await llm.generate(messages=batch)
+    messages = wire_request(chat_sdk)["messages"]
+    assert_chat_tool_sequence(messages)
+    assert [m["role"] for m in messages] == [
+        "assistant",
+        "tool",
+        "tool",
+        "tool",
+        "user",
+        "user",
+        "assistant",
+    ]
+    image_message = messages[4]
+    count = 3 if last_result == "image" else 2
+    assert len(image_references(image_message)) == count
+    assert image_urls(image_message) == (
+        [f"https://example.test/{key}.png" for key in "abc"[:count]] if vision else []
+    )
+    assert str(image_message).count("[Unsupported Image]") == (0 if vision else count)
+    assert [m["content"] for m in messages[5:]] == ["existing question", "existing answer"]
+    if cached:
+        assert llm._codec._message_cache.get(llm._message_cache_key) == messages
+    await llm.generate(messages=batch)
+    assert wire_request(chat_sdk)["messages"] == messages
+    await llm.generate(messages=[{"role": "user", "content": "next"}])
+    following = wire_request(chat_sdk)["messages"]
+    if cached:
+        assert following[:-1] == messages
     assert batch == before
 
 
@@ -301,15 +361,19 @@ async def test_tool_results_stay_contiguous_when_history_contains_ordinary_text(
     assert_chat_tool_sequence(following)
     if cached:
         assert following[:-1] == messages
-    assert messages[-1]["role"] == "user"
-    assert len(image_urls(messages[-1])) == (1 if "missing_result" in interruption else 2)
+    images = image_messages(messages)
+    assert len(images) == 1
+    assert len(image_urls(images[0])) == (1 if "missing_result" in interruption else 2)
+    image_index = messages.index(images[0])
+    assert messages[image_index - 1]["role"] == "tool"
+    assert messages[image_index + 1]["content"] == "ordinary text"
     assert "ordinary text" in str(messages)
     assert batch == before
     assert len(before_hook) == 2
     for snapshot in before_hook:
         assert_chat_tool_sequence(snapshot)
     # Tool text gains references in place; all other existing messages retain order.
-    restored = deepcopy(messages[:-1])
+    restored = deepcopy(messages[:image_index] + messages[image_index + 1 :])
     for message in restored:
         if message["role"] == "tool":
             message["content"] = IMAGE_REFERENCE.sub("", message["content"])
@@ -344,8 +408,21 @@ async def test_interleaved_tool_rounds_keep_each_call_group_contiguous(chat_sdk,
             "d",
             "c",
         ]
-        assert image_urls(messages[-1]) == [
-            f"https://example.test/{key}.png" for key in ("a", "d", "b", "c")
+        images = image_messages(messages)
+        assert [image_urls(message) for message in images] == [
+            [f"https://example.test/{key}.png" for key in ("a", "b")],
+            [f"https://example.test/{key}.png" for key in ("d", "c")],
         ]
-        assert [m["content"] for m in messages if m["role"] == "user"][:-1] == ["between rounds"]
+        assert [m["role"] for m in messages] == [
+            "assistant",
+            "tool",
+            "tool",
+            "user",
+            "user",
+            "assistant",
+            "tool",
+            "tool",
+            "user",
+        ]
+        assert messages[4]["content"] == "between rounds"
     assert batch == before

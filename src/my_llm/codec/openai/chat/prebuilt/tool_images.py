@@ -1,4 +1,4 @@
-"""Move supported tool-result image losses into an explicitly cached user message."""
+"""Move tool-result image losses after their tool blocks and cache the repairs."""
 
 import json
 from hashlib import sha256
@@ -51,7 +51,7 @@ def move_tool_images_to_user_message(
     losses: SemanticLossGroup,
     context: SemanticLossContext,
 ) -> None:
-    """Move lost tool-result images into a trailing Chat user message.
+    """Move lost tool-result images into Chat user messages after their tool blocks.
 
     Register this synchronous callback as ``input_semantic_loss_hook`` on a
     ``MyLLM`` instance with an ``openai_chat`` upstream and
@@ -65,23 +65,25 @@ def move_tool_images_to_user_message(
     Hash the UTF-8 compact, key-sorted JSON of its non-None source fields:
     ``type``, ``url``, ``data`` and ``media_type``. URL sources use their address;
     Base64 sources use their encoded data and media type, without fetching or
-    decoding image bytes. The same reference precedes the image in one new user
-    message appended after the existing history. Tool call IDs, other message fields
-    and message order are preserved. Repeated image sources reuse their hash;
-    each occurrence is still included in the appended message, and
-    each targeted tool result is rebuilt only once per invocation.
+    decoding image bytes. The same reference precedes the image in a new user
+    message immediately after its consecutive tool-message block, before the next
+    existing non-tool message. Each block gets at most one image message, so
+    parallel tool results remain contiguous. Tool call IDs, other message fields
+    and existing message order are preserved. Repeated image sources reuse their
+    hash; each occurrence is still included, and each targeted tool result is
+    rebuilt only once per invocation.
 
     Args:
         draft: Complete native SDK request dictionary with a ``messages`` list.
             The callback replaces that list and affected tool dictionaries,
-            then appends at most one user message. It does not mutate the
+            then inserts user messages after affected tool blocks. It does not mutate the
             application's source messages or other request fields.
         losses: Request losses in reporting order. Tool-content targets supply
             the canonical tool result through ``loss.target.source_value`` and
             its position through ``loss.target.message_index``. For matching
             losses without a tool-content target, ``loss.origin_value`` supplies
-            an image or placeholder for the appended user message, without
-            adding a tool-result reference.
+            an image or placeholder for a separate trailing user message, without
+            adding a tool-result reference or assigning it to a tool block.
         context: Pipeline context identifying an input request targeting
             ``openai_chat``. The resolved ``supports_vision`` capability in its
             ``profile`` controls whether images may be sent. Its optional
@@ -96,18 +98,20 @@ def move_tool_images_to_user_message(
 
     Notes:
         URL and Base64 image sources are supported. When vision is disabled or
-        an image source cannot be represented, its position in the appended
+        an image source cannot be represented, its position in the inserted
         user message contains ``[Unsupported Image]`` instead. Image sources
         may come from middleware models or supported Anthropic/Responses
-        dictionaries and SDK objects. Images are collected in loss-reporting
-        order and source order within each targeted tool result. If there are
-        no image or placeholder parts to append, the draft is left unchanged.
+        dictionaries and SDK objects. Tool images follow message order within
+        each block and source order within each targeted result. Losses without
+        a tool-content target retain reporting order in the trailing message.
+        If there are no image or placeholder parts, the draft is left unchanged.
 
-        With caching enabled, repaired tool text, the appended user message and
+        With caching enabled, repaired tool text, the inserted user messages and
         image IDs are explicitly saved. Consecutive retries of the same cached
-        input batch reuse them without appending another message. Hash references
+        input batch reuse them without inserting duplicate messages. Hash references
         remain stable across batches and requests, including without caching.
-        The appended image message still follows the complete current history.
+        Tool-image messages keep their positions after their respective blocks,
+        including when complete history is translated again without caching.
         Cache publication errors propagate to the caller; failed publication
         does not mark the batch as completed.
         This callback does not compensate offline conversions or output losses.
@@ -126,9 +130,8 @@ def move_tool_images_to_user_message(
     if original is None:
         return
     vision = supports_content("image", context.profile)
-    messages = list(original)
-    content = []
-    repaired = set()
+    trailing = []
+    repaired = {}
     for loss in losses:
         if loss.reason not in (
             "Chat tool results cannot represent images",
@@ -141,11 +144,12 @@ def move_tool_images_to_user_message(
             if (
                 index is None
                 or index in repaired
-                or not 0 <= index < len(messages)
-                or messages[index].get("role") != "tool"
+                or not 0 <= index < len(original)
+                or original[index].get("role") != "tool"
             ):
                 continue
             parts = []
+            content = []
             for child in read(target.source_value, "content", []):
                 if read(child, "type") == "text":
                     parts.append(read(child, "text", ""))
@@ -166,14 +170,26 @@ def move_tool_images_to_user_message(
                         if image is not None
                         else {"type": "text", "text": "[Unsupported Image]\n"}
                     )
-            messages[index] = {**messages[index], "content": "".join(parts)}
-            repaired.add(index)
+            repaired[index] = ({**original[index], "content": "".join(parts)}, content)
         else:
             image = _image(loss.origin_value) if vision else None
-            content.append(
+            trailing.append(
                 image if image is not None else {"type": "text", "text": "[Unsupported Image]"}
             )
-    if not content:
+    if not repaired and not trailing:
         return
-    messages.append({"role": "user", "content": render_content(content)})
+    messages = []
+    content = []
+    for index, message in enumerate(original):
+        if message.get("role") != "tool" and content:
+            messages.append({"role": "user", "content": render_content(content)})
+            content = []
+        if index in repaired:
+            message, images = repaired[index]
+            content.extend(images)
+        messages.append(message)
+    if content:
+        messages.append({"role": "user", "content": render_content(content)})
+    if trailing:
+        messages.append({"role": "user", "content": render_content(trailing)})
     publish_messages(draft, messages, context, _completed)

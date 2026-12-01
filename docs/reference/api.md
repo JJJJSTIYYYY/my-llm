@@ -610,8 +610,10 @@ Chat 上游将同一 assistant 的工具结果按到达顺序集中到其 `tool_
 
 Chat 提供 `prebuilt.chat_semantic_loss_hook`，统一调用 `reasoning_content_feedback` 和
 `move_tool_images_to_user_message`，三者均可显式导入。推理预设将无法回放的原生反馈降级为
-对应消息的可见推理；图片预设在工具结果原位置写入唯一图片 ID，并在新增 user 消息中
-用同一 ID 引用图片。它读取实例解析后的 `supports_vision`，不能发送的图片在引用后写入
+对应消息的可见推理；图片预设在工具结果原位置写入稳定图片 ID，并在每个连续 tool 块
+之后插入一条 user 消息，用同一 ID 引用该块的图片，保持工具结果连续且位于原有后续消息之前。
+没有工具结果目标的图片损失仍在历史末尾追加单独的 user 消息。
+它读取实例解析后的 `supports_vision`，不能发送的图片在引用后写入
 `[Unsupported Image]`。其他损失视为已处理；默认损失策略不变。
 请求阶段的 `SemanticLossContext.profile` 提供解析后的 Profile；启用缓存时，
 `context.message_cache.extend(messages)` 可显式补写本批新增原生消息并保留输入 fingerprint。

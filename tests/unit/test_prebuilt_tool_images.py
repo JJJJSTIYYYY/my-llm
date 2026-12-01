@@ -30,6 +30,7 @@ from tests.helpers.tool_images import (
     configured_llm,
     expected_image_message,
     history,
+    image_messages,
     image_references,
     picture_history,
     prepare,
@@ -49,28 +50,31 @@ async def test_presets_move_images_without_mutating_inputs_and_preserve_retries(
     first = await prepare(llm, messages)
     retry = await prepare(llm, messages)
     key = "messages"
-    references = image_references(first[key][-1])
+    references = image_references(image_messages(first[key])[0])
     assert references == REFERENCES
     expected = expected_image_message(target, references)
-    assert first[key][-1] == expected
+    assert image_messages(first[key])[0] == expected
     assert first[key] == retry[key]
+    tool_index = next(i for i, m in enumerate(first[key]) if m["role"] == "tool")
+    assert first[key][tool_index + 1] == expected
+    assert first[key][tool_index + 2]["content"] in ("tail", "complete tail")
     if target == "openai_chat":
         assert_chat_tool_sequence(first[key])
         assert_chat_tool_sequence(retry[key])
     tool = next(message for message in first[key] if message["role"] == "tool")
     assert tool["content"] == f"before{references[0]}{references[1]}after"
-    assert_input_native(first[key][-1], MESSAGE_TYPES[target])
+    assert_input_native(image_messages(first[key])[0], MESSAGE_TYPES[target])
     assert messages == before
     if cached:
         # Request edits and unrelated generation options cannot replace history.
-        first[key][-1].clear()
+        image_messages(first[key])[0].clear()
         next_input = (
             [UserMessage("user", [TextContent("next")])]
             if source == "middleware"
             else [{"role": "user", "content": "next"}]
         )
         following = await prepare(llm, next_input)
-        assert following[key][-2] == expected
+        assert image_messages(following[key]) == [expected]
         assert following[key][:-1] == retry[key]
         if target == "openai_chat":
             assert_chat_tool_sequence(following[key])
@@ -97,7 +101,7 @@ async def test_presets_retry_after_cache_extension_failure(monkeypatch, target):
     request = await prepare(llm, picture_history())
     retry = await prepare(llm, picture_history())
     key = "messages"
-    assert request[key][-1] == expected_image_message(target, image_references(request[key][-1]))
+    assert image_messages(request[key])[0] == expected_image_message(target, REFERENCES)
     assert retry[key] == request[key]
     assert attempts == 2
 
@@ -110,9 +114,7 @@ async def test_expiring_cache_allows_same_input_to_be_handled_again(target):
     following = await prepare(llm, picture_history())
     key = "messages"
     assert first[key] == following[key]
-    assert following[key][-1] == expected_image_message(
-        target, image_references(following[key][-1])
-    )
+    assert image_messages(following[key])[0] == expected_image_message(target, REFERENCES)
 
 
 @pytest.mark.parametrize("target", HOOKS)
@@ -122,7 +124,7 @@ async def test_presets_accept_unrelated_losses_while_still_moving_images(target)
     )
     request = await prepare(llm, picture_history(), max_tokens=128)
     key = "messages"
-    assert request[key][-1] == expected_image_message(target, image_references(request[key][-1]))
+    assert image_messages(request[key])[0] == expected_image_message(target, REFERENCES)
 
 
 @pytest.mark.parametrize("target", HOOKS)
@@ -161,7 +163,7 @@ async def test_presets_use_the_resolved_profile_snapshot(target):
     model.supports_vision = Config(default_value=False)
     request = await prepare(llm, picture_history())
     key = "messages"
-    assert request[key][-1] == expected_image_message(target, image_references(request[key][-1]))
+    assert image_messages(request[key])[0] == expected_image_message(target, REFERENCES)
 
 
 @pytest.mark.parametrize("target", HOOKS)
@@ -201,14 +203,14 @@ async def test_repeated_image_values_are_not_deduplicated_inside_one_tool_result
     request = await prepare(configured_llm("openai_chat"), messages)
     assert [
         part["image_url"]["url"]
-        for part in request["messages"][-1]["content"]
+        for part in image_messages(request["messages"])[0]["content"]
         if part["type"] == "image_url"
     ] == [
         URL,
         URL,
         f"data:image/png;base64,{DATA}",
     ]
-    references = image_references(request["messages"][-1])
+    references = image_references(image_messages(request["messages"])[0])
     assert references == [REFERENCES[0], REFERENCES[0], REFERENCES[1]]
     tool = next(message for message in request["messages"] if message["role"] == "tool")
     assert tool["content"] == "before" + "".join(references) + "after"
@@ -221,7 +223,7 @@ async def test_image_hashes_match_across_instances_and_vision_capabilities(sourc
     for _ in range(2):
         llm = configured_llm("openai_chat", source, supports_vision=Config(default_value=vision))
         request = await prepare(llm, history(source))
-        assert image_references(request["messages"][-1]) == REFERENCES
+        assert image_references(image_messages(request["messages"])[0]) == REFERENCES
         assert str(request).count("[Unsupported Image]") == (0 if vision else 2)
         requests.append(request)
     assert requests[0] == requests[1]
@@ -241,8 +243,8 @@ async def test_changing_image_source_changes_only_its_hash(image_index, field, v
     first = await prepare(llm, messages)
     setattr(messages[1].content[image_index].source, field, value)
     second = await prepare(llm, messages)
-    first_refs = image_references(first["messages"][-1])
-    second_refs = image_references(second["messages"][-1])
+    first_refs = image_references(image_messages(first["messages"])[0])
+    second_refs = image_references(image_messages(second["messages"])[0])
     changed = image_index - 1
     assert first_refs == REFERENCES
     assert first_refs[changed] != second_refs[changed]

@@ -24,6 +24,7 @@ from tests.helpers.tool_images import (
     configured_llm,
     consume,
     history,
+    image_messages,
     image_references,
     prepare,
 )
@@ -97,7 +98,7 @@ def assert_repairs(messages, mode):
     tool = next(m for m in messages if m.get("tool_calls"))
     assert plain.get("reasoning_content") == ("plain thought" if mode == "always" else None)
     assert tool.get("reasoning_content") == (None if mode == "none" else "tool one\ntool two")
-    references = image_references(messages[-1])
+    references = image_references(image_messages(messages)[0])
     assert len(references) == len(set(references)) == 2
     result = next(m for m in messages if m["role"] == "tool")
     assert result["content"] == "before" + "".join(references) + "after"
@@ -208,7 +209,7 @@ async def test_new_cached_round_retains_prior_repairs_and_reuses_image_hashes():
     assert (
         next(m for m in current if m.get("tool_calls"))["reasoning_content"] == "tool one\ntool two"
     )
-    assert image_references(current[-1]) == image_references(before[-1])
+    assert image_messages(current) == image_messages(before)
     assert (await prepare(llm, deepcopy(batch)))["messages"] == following["messages"]
     assert_chat_tool_sequence(following["messages"])
 

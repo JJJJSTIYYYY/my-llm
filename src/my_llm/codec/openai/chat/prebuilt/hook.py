@@ -19,8 +19,9 @@ def chat_semantic_loss_hook(
     ``move_tool_images_to_user_message``. The first restores available visible
     reasoning to the affected assistant's ``reasoning_content`` when native
     feedback cannot be replayed. The second replaces tool-result images with
-    stable source-hash references and appends a user message containing the
-    referenced images, or ``[Unsupported Image]`` placeholders when they cannot be sent.
+    stable source-hash references and inserts a user message after each affected
+    consecutive tool-message block, containing its referenced images or
+    ``[Unsupported Image]`` placeholders when they cannot be sent.
     See the individual callbacks for their matching rules and limitations.
 
     Args:

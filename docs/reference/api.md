@@ -392,7 +392,7 @@ Responses 同协议部分结果保留已接收内容的原生 item ID、状态�
 | --- | --- |
 | `Message`、`UserMessage`、`AssistantMessage`、`InstructionMessage` | `role` 与有序 `content`；可选 `name`、来源 `protocol`、`item`、`origin`、仅关键字参数 `usage: Usage \| None`；具体类型不增加字段 |
 | `TextContent` | `text`；固定 `type="text"`，可选 `item`、`origin` |
-| `ImageContent`、`ImageSource` | 图片内容的 `source`、固定 `type="image"`、可选 `item/origin`；来源的 `type="url" / "base64"` 及 `url/data/media_type`；用户消息和工具结果可使用 |
+| `ImageContent`、`ImageSource` | 图片内容的 `source`、固定 `type="image"`、可选 `item/origin`；来源的 `type="url" / "base64"` 及 `url/data/media_type`；`metadata: os.stat_result \| None = None` 由上游读取图片后附带，本项目不读取或写入，也不包含在 wire 投影中；用户消息和工具结果可使用 |
 | `ReasoningContent` | 可选 `reasoning: str \| None`、`feedback_item: Any \| None`、`item`、`origin`；固定 `type="thinking"`。可见文本实时输出，回传值保留原生对象，跨协议丢弃并记录损失 |
 | `ToolCall` | `call_id`、`name`、完整 `arguments: JsonObject`；可选 `item`、`origin`；固定 `type="tool_use"` |
 | `ToolMessage` | 继承消息字段，`role` 必须为 `"tool"`，新增必填的 `call_id: str`（仅关键字参数）并重写 `to_wire()`；`content` 直接保存文本和图片，`name` 和 `item` 属于工具结果 |

@@ -689,7 +689,7 @@ class MyLLM:
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
             raise ConfigurationError("max_retries must be a non-negative integer")
         tool, validator = prepare_json_tool(
-            schema, fake_tool_name, description="Return the requested structured output."
+            schema, fake_tool_name or "structured_output", description="Return the requested structured output."
         )
         use_tool = self.resolved_profile.get("supports_function_calling", False)
         instruction = (

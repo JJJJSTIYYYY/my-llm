@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
+from os import stat_result
 from typing import Any, Literal
 
 from jsonschema.protocols import Validator
@@ -90,10 +91,13 @@ def _with_item(value: dict, item: ItemIdentity | None) -> dict:
 
 @dataclass(slots=True)
 class ImageSource:
+    """Image payload with optional upstream file metadata, excluded from wire output."""
+
     type: Literal["url", "base64"]
     url: str | None = None
     data: str | None = None
     media_type: str | None = None
+    metadata: stat_result | None = None
 
     def to_wire(self) -> dict:
         """Project the source tag and present URL/base64 metadata."""

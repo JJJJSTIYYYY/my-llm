@@ -150,7 +150,7 @@ def test_all_image_source_fields_survive_roundtrip(kind):
         "data": "aW1hZ2U=",
         "media_type": "image/png",
     }
-    assert_fields_exercised(ImageSource, supplied)
+    assert_fields_exercised(ImageSource, supplied, implicit=("metadata",))
     original = ImageContent(ImageSource(**supplied))
     assert content_from_wire(original.to_wire()).source == original.source
 

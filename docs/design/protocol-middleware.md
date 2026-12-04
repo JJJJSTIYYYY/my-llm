@@ -21,7 +21,7 @@ encoder 负责原生投影，decoder 负责目标表达，Transport 只执行 SD
 | `ItemIdentity` | `id`、`status` | 通用的可选源项身份，当前用于 Responses 回放；两个字段均为可选字符串 |
 | `TextContent` | `text`、`origin`、`type`、`item` | 通用文本，`type=text`；`item` 当前保留 Responses 项身份 |
 | `ImageContent` | `source`、`origin`、`type`、`item` | 通用图片，`type=image`；`item` 当前保留 Responses 项身份 |
-| `ImageSource` | `type`、`url`、`data`、`media_type` | 通用；`type=url` 使用 URL，`type=base64` 使用数据与媒体类型；不下载 URL |
+| `ImageSource` | `type`、`url`、`data`、`media_type`、`metadata` | 通用；`type=url` 使用 URL，`type=base64` 使用数据与媒体类型；不下载 URL；`metadata` 为上游附属字段，见 [API 模型参考](../reference/api.md#中间协议模型) |
 | `ReasoningContent` | `reasoning`、`feedback_item`、`item`、`origin`、`type` | `reasoning: str \| None` 保存可见思维；`feedback_item: Any \| None` 保存原生回传值；固定 `type=thinking`，来源协议由消息或公开流事件标识 |
 | `ToolCall` | `call_id`、`name`、`arguments`、`origin`、`type`、`item` | 通用完整调用，`type=tool_use`、`arguments: JsonObject`；`item` 当前保留 Responses 项身份 |
 | `FunctionTool` | `name`、`description`、`parameters`、`strict`、`origin` | 通用函数声明；`parameters: JsonObject` 保留应用 Schema；三种内置协议均保留 `strict` |
@@ -58,7 +58,7 @@ Anthropic 的完整 `thinking` / `redacted_thinking` 块，
 保留两种表示是为了让应用使用属性和明确类型，同时让 codec 组装原生结构；
 不使用反射遍历任意字段，也不序列化 `Origin.value` 指向的原始对象。
 `origin` 不成为 wire 键，仅附在内部来源包装上用于定位错误。
-字段级往返测试覆盖全部模型字段；增加字段而未补充映射及用例时会失败。
+字段级往返测试覆盖协议字段；`ImageSource.metadata` 不参与 wire 投影与往返。
 
 模型属性与少量 wire 键有明确映射：`ReasoningContent` 使用同名的 `reasoning` 和 `feedback_item`；
 `ToolCall.call_id → id`、`arguments → input`、

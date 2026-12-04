@@ -119,7 +119,7 @@ async def extract(llm):
         max_retries=2,
         max_tokens=512,
     )
-    return json.loads("".join(part.text for part in reply.content if isinstance(part, TextContent)))
+    return json.loads(reply.content[-1].text)
     # 例如 {"name": "小明", "age": 18}
 ```
 
@@ -138,21 +138,28 @@ Python 模型中未表达为 JSON Schema 的自定义 validator 不执行，按�
 返回形状与 `generate` 一致：中间层 I/O 返回 `AssistantMessage`，Chat / Anthropic 返回助手消息字典，
 Responses 返回 output items 列表；原生 SDK 消息输入时，返回对应 SDK 消息对象或对象列表。
 最终结构化内容序列化为 JSON 文本，在中间层使用
-`TextContent.text` 承载，再由各自 decoder 投影到原生协议的文本字段。
+最后一个 `TextContent.text` 承载，再由各自 decoder 投影到原生协议的文本字段。
+成功轮上游内容按原顺序全部保留，仅移除合成输出工具调用；JSON 在业务调用复用后追加到内容末尾。
+文本模式也保留原始回答，因此可能同时包含原始 JSON 文本与末尾规范化后的 JSON 文本。
+跨协议表示仍遵循既有语义损失策略。Chat stdio 在生成 JSON 后移除原始文本，
+`content` 仅包含 JSON 字符串，可直接 `json.loads(reply["content"])`；
+思考与业务调用仍保留在各自的原生字段。仅业务调用、没有 JSON 时保留原始文本。
+Anthropic 的 `content` 为内容块列表，原始文本、思考与业务调用按原顺序保留，
+生成的 JSON 放在最后一个 `text` 块；SDK 输入时返回 Anthropic `Message`，其 `content` 为块对象列表。
 
 解析后的 `supports_function_calling=True` 时，接口发送名为 `fake_tool_name` 的合成工具，
-要求模型调用一次，校验该调用参数后以 JSON `TextContent` 替换合成调用及回答文本，保留思维等其他内容。
+要求模型调用一次，校验该调用参数后移除合成调用，并在保留内容的末尾追加 JSON `TextContent`。
 既无业务调用又未返回合成调用，或返回多个同名合成调用，视为失败；
 多个同名调用的可解析参数会全部校验并记录调用索引。
 如果响应调用了其他工具，按 `stdio_protocol` 返回助手消息，保留全部工具调用与伴随内容，
 不执行工具。仅有业务调用时不计为 JSON 输出失败或继续重试。应用执行业务工具，将助手消息与工具结果
 按实例的 `stdio_protocol` 加入历史，再调用本接口；使用中间层 I/O 时可直接加入该助手消息。
-同一响应同时包含业务调用与合成输出调用时，校验合成输出并替换为 JSON `TextContent`，
+同一响应同时包含业务调用与合成输出调用时，校验合成输出并在末尾追加 JSON `TextContent`，
 保留业务 `ToolCall` 及伴随内容；合成输出无效时仍进入 JSON 失败诊断与重试。
 跨重试保存最近一轮非空的业务调用组：本轮没有新业务调用时，最终助手消息复用上一组；
 有新业务调用时整组替换，不与上一组合并，即使产生新调用的轮次随后校验失败也一样。
 复用保留调用的 ID、名称和参数，不回填旧轮的正文或思维；当前响应已有业务调用时保留其内容顺序，
-否则将复用的调用追加到当前助手内容。该状态仅在本次 `generate_json` 内有效。
+否则将复用的调用追加到当前助手内容、最终 JSON 之前。该状态仅在本次 `generate_json` 内有效。
 `fake_tool_name` 应与业务工具名称区分，以便识别最终输出。
 能力未开启时，接口通过提示词要求 JSON。若仍传入业务工具，已有 decoder 过滤工具定义并记录
 语义损失：默认 `raise` 抛出 `SemanticLossError`，`ignore` 继续使用过滤后的请求，

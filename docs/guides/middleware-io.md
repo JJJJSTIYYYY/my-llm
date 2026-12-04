@@ -106,7 +106,9 @@ history = [
 再原样填入 `ToolMessage.call_id`；不会仅凭名称关联。
 `ToolCall.arguments` 是完整 JSON 对象，工具结果对象/数组应先序列化为 `TextContent`，图片使用 `ImageContent`。
 `generate_json` 的结构化回答使用 JSON `TextContent`，业务工具调用仍使用 `ToolCall`，
-两者均放在返回的助手消息中，详见 [API 指南](../reference/api.md)。
+两者均放在返回的助手消息中，JSON 为最后一个内容块；成功轮原有文本和思维等内容保留，
+仅移除合成输出工具调用，详见 [API 指南](../reference/api.md)。
+Chat stdio 有 JSON 时，其 `content` 仅包含 JSON 字符串；Anthropic 保留块列表，JSON 位于末尾。
 图片支持用户消息及工具结果；指令为文本，思维和工具调用属于 assistant。
 思维的 `feedback_item` 保存原生回传值，归属由消息的 `protocol` 或流批次协议确定；跨协议时丢弃并记录语义损失。
 

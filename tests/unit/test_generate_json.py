@@ -14,6 +14,7 @@ from my_llm import (
     FunctionTool,
     IncompleteStreamError,
     MyCodec,
+    ReasoningContent,
     ResponseFailedError,
     SemanticLossError,
     SemanticLossHookException,
@@ -70,10 +71,14 @@ async def test_structured_output_matrix(monkeypatch, protocol, stdio, use_tools)
     llm = make_llm(protocol, stdio, tools=use_tools)
     messages = inputs(stdio)
     before = deepcopy(messages)
-    assert structured_object(
-        await llm.generate_json(messages=messages, schema=Answer, max_tokens=512),
-        llm.stdio_protocol,
-    ) == {"city": "上海"}
+    result = await llm.generate_json(messages=messages, schema=Answer, max_tokens=512)
+    assert structured_object(result, llm.stdio_protocol) == {"city": "上海"}
+    texts = [
+        part.text for part in assistant_content(result, stdio) if isinstance(part, TextContent)
+    ]
+    original = 'Here is JSON: ```json\n{"city":"上海"}\n```'
+    generated = '{"city": "上海"}'
+    assert texts == ([generated] if stdio == "openai_chat" else [original, generated])
     assert messages == before and llm.stdio_protocol == stdio
     client = clients[0]
     assert client.closed and client.upstream.closed
@@ -99,6 +104,79 @@ def business_tools(stdio):
     if stdio == "middleware":
         return [FunctionTool("weather", "Weather", SCHEMA, strict=False)]
     return protocol_tools(stdio)
+
+
+@pytest.mark.parametrize("stdio", ["middleware", "openai_chat", "openai_responses", "anthropic"])
+@pytest.mark.parametrize("mode", ["text", "tool", "mixed", "business"])
+async def test_json_result_preserves_upstream_content_and_appends_json(monkeypatch, stdio, mode):
+    llm = make_llm("openai_chat", stdio, tools=mode != "text")
+    llm.set_semantic_loss_policy(semantic_loss_protocol="ignore")
+    received = []
+    if stdio != "middleware":
+        decoder_type = type(llm._codec._decoder(stdio))
+        render_json = decoder_type.json_message
+
+        def observe_json_message(self, messages, **parameters):
+            received.extend(messages)
+            return render_json(self, messages, **parameters)
+
+        monkeypatch.setattr(decoder_type, "json_message", observe_json_message)
+    original = '{"city":"上海"}' if mode == "text" else "Original explanation"
+    names = []
+    if mode in ("tool", "mixed"):
+        names.append("final_answer")
+    if mode in ("mixed", "business"):
+        names.append("weather")
+    client = FakeClient(
+        [
+            chat_event(reasoning="Original reasoning"),
+            chat_event(content=original),
+            chat_event(
+                calls=[
+                    {
+                        "index": index,
+                        "id": f"call_{index}",
+                        "type": "function",
+                        "function": {"name": name, "arguments": '{"city":"上海"}'},
+                    }
+                    for index, name in enumerate(names)
+                ]
+            ),
+            chat_event(finish="tool_calls" if names else "stop"),
+        ]
+    )
+    install_attempts(monkeypatch, llm, [client])
+    result = await llm.generate_json(
+        messages=inputs(stdio), schema=SCHEMA, fake_tool_name="final_answer"
+    )
+    content = assistant_content(result, stdio)
+    if stdio != "middleware" and mode != "business":
+        assert len(received) == 1
+        assert [part.text for part in received[0].content if isinstance(part, TextContent)] == [
+            original,
+            '{"city": "上海"}',
+        ]
+        assert isinstance(received[0].content[-1], TextContent)
+        assert [part.name for part in received[0].content if isinstance(part, ToolCall)] == (
+            ["weather"] if mode == "mixed" else []
+        )
+    else:
+        assert received == []
+    assert [part.reasoning for part in content if isinstance(part, ReasoningContent)] == [
+        "Original reasoning"
+    ]
+    calls = [part for part in content if isinstance(part, ToolCall)]
+    assert [part.name for part in calls] == (["weather"] if mode in ("mixed", "business") else [])
+    texts = [part.text for part in content if isinstance(part, TextContent)]
+    expected = [original] if mode == "business" else [original, '{"city": "上海"}']
+    if stdio == "openai_chat" and mode != "business":
+        expected = ['{"city": "上海"}']
+        assert json.loads(result["content"]) == {"city": "上海"}
+    assert texts == expected
+    if mode != "business":
+        assert structured_object(result, stdio) == {"city": "上海"}
+        if stdio == "middleware":
+            assert isinstance(content[-1], TextContent)
 
 
 @pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses", "anthropic"])
@@ -398,7 +476,8 @@ async def test_mixed_calls_validate_output_and_preserve_business_calls(
         assert [(call.call_id, call.name) for call in returned] == [("business_call", "weather")]
         assert structured_object(result, stdio) == {"city": "上海"}
         if stdio == "middleware":
-            assert isinstance(content[0 if business_first else 1], ToolCall)
+            assert isinstance(content[0], ToolCall)
+            assert isinstance(content[-1], TextContent)
         assert llm.get_last_json_failures() == []
     else:
         with pytest.raises(JSONGenerationError) as caught:
@@ -580,7 +659,13 @@ async def test_retry_returns_latest_nonempty_business_call_group(
     ]
     if scenario != "business_only":
         text = "".join(part.text for part in content if isinstance(part, TextContent))
+        if stdio == "openai_chat":
+            assert text == '{"city": "上海"}'
+        else:
+            assert text.startswith("Current turn")
         assert text.endswith('{"city": "上海"}')
+        if stdio == "middleware":
+            assert isinstance(content[-1], TextContent)
     assert len(llm.get_last_json_failures()) == len(rounds) - 1
     assert all(client.closed and client.upstream.closed for client in clients)
 

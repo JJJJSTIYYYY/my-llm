@@ -1,6 +1,13 @@
 # 接入新的协议
 
 每个协议实现 BaseEncoder、BaseDecoder、BaseTransport，由 BaseCodec 组合并声明 ProtocolDefaults。
+
+JSON 生成的内部结果渲染由 `BaseDecoder.json_message(messages, **parameters)` 承接。
+输入为已验证的完整 `AssistantMessage` 列表：合成工具调用已移除，业务调用已复用，
+最后一个内容块为校验通过的 JSON `TextContent`，其余原始内容全部保留。
+默认实现调用该协议的 `result`；需要选择性过滤时在协议 Decoder 中重写，禁止修改借用的输入模型。
+只有业务调用而无 JSON 的轮次使用普通 `result`。语义损失策略和 SDK 对象构建仍由原有结果管线执行。
+这是协议扩展契约，不是独立的业务调用入口。
 Encoder 接收完整调用字典，验证和编码输入；Decoder 准备客户端参数、请求参数和本地控制项；
 Transport 只构造／调用 SDK、关闭客户端及本次响应。扩展基类从 `my_llm.codec.base` 导入；
 内部 `PreparedOptions` 位于 `my_llm.codec.shared.options`，配置模型从 `my_llm` 导入。

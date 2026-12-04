@@ -28,9 +28,10 @@ def assistant_content(result, protocol):
 
 
 def structured_object(result, protocol):
-    """Read a JSON object from assistant text in any stdio protocol."""
+    """Read the final JSON text in any stdio protocol."""
     content = assistant_content(result, protocol)
-    return json.loads("".join(part.text for part in content if isinstance(part, TextContent)))
+    text = [part.text for part in content if isinstance(part, TextContent)][-1]
+    return json.loads(text)
 
 
 def make_llm(protocol, stdio, *, tools=True, cache=False, sdk_retries=7):

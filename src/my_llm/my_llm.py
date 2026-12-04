@@ -637,18 +637,23 @@ class MyLLM:
             An assistant result in the instance's stdio protocol, as in generate:
             AssistantMessage for middleware, a message dictionary for Chat/Anthropic,
             or an output-items list for Responses. Structured output is carried by
-            TextContent.text as JSON in middleware, and native text in other protocols.
+            a final TextContent as JSON in middleware, and native text in other protocols.
             SDK message input selects SDK object output as in generate.
             Middleware results carry accumulated usage for this call, including
             failed attempts before success, independently of get_last_usage().
-            The validated object replaces synthetic calls or answer text; other
-            content such as reasoning is retained under the usual output loss policy.
+            All content from the successful response is retained in order except
+            synthetic output calls. The validated object is appended as the final
+            TextContent, after any retained business calls from earlier attempts.
+            For Chat stdio, original text is discarded when JSON is available, so
+            content contains only the validated JSON string; reasoning and business
+            calls remain in their native fields. A business-only turn retains its
+            original text. Native rendering follows the usual output loss policy.
 
             Business calls and accompanying content are retained in the stdio protocol.
             The caller executes tools, appends the assistant result and tool results,
             and calls again. A business-only tool turn is successful and does not
             trigger JSON retries. In mixed responses, validate the synthetic output
-            and replace it with JSON TextContent while retaining the business calls.
+            and append its JSON TextContent after retaining the other content.
             Across retries, the latest nonempty business-call group replaces the prior
             group. A retry without new business calls reuses that group in the final
             assistant message; groups are never extended across attempts.
@@ -689,7 +694,9 @@ class MyLLM:
         if isinstance(max_retries, bool) or not isinstance(max_retries, int) or max_retries < 0:
             raise ConfigurationError("max_retries must be a non-negative integer")
         tool, validator = prepare_json_tool(
-            schema, fake_tool_name or "structured_output", description="Return the requested structured output."
+            schema,
+            fake_tool_name or "structured_output",
+            description="Return the requested structured output.",
         )
         use_tool = self.resolved_profile.get("supports_function_calling", False)
         instruction = (
@@ -762,6 +769,7 @@ class MyLLM:
                             target_format=self.stdio_protocol,
                             input_format=self.resolved_profile.protocol,
                             as_object=return_objects,
+                            json_message=output.value is not None,
                         )
                         if self.stdio_protocol == "middleware":
                             converted.usage = (
@@ -850,23 +858,21 @@ class JSONOutput:
     def message(self, result: AssistantMessage, business_calls: list[ToolCall]) -> AssistantMessage:
         """Compose successful output with the latest nonempty business-call group.
 
-        Current calls retain their position. When this attempt has no business calls,
-        append the retained group without reviving earlier text or reasoning.
+        Preserve current content in order except synthetic calls. When this attempt
+        has no business calls, append the retained group without reviving earlier
+        text or reasoning. Append validated JSON as the final content block.
+        Protocol-specific filtering belongs to the target decoder's json_message.
         The final codec rendering establishes independent content ownership.
         The caller attaches accumulated usage after conversion succeeds.
         """
-        content = result.content
-        if self.value is not None:
-            text = TextContent(json.dumps(self.value, ensure_ascii=False))
-            if self.calls:
-                name = self.calls[0].name
-                content = [
-                    text if isinstance(part, ToolCall) and part.name == name else part
-                    for part in content
-                    if self.business_calls or not isinstance(part, TextContent)
-                ]
-            else:
-                content = [part for part in content if not isinstance(part, TextContent)] + [text]
+        name = self.calls[0].name if self.calls else None
+        content = [
+            part
+            for part in result.content
+            if not (isinstance(part, ToolCall) and part.name == name)
+        ]
         if business_calls and not self.business_calls:
-            content = [*content, *business_calls]
+            content.extend(business_calls)
+        if self.value is not None:
+            content.append(TextContent(json.dumps(self.value, ensure_ascii=False)))
         return replace(result, content=content, usage=None)

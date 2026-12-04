@@ -394,6 +394,7 @@ class MyCodec:
         stream_snapshot: dict | None = None,
         as_object: bool = False,
         borrow: bool = False,
+        json_message: bool = False,
         **parameters: Any,
     ):
         """Render intermediate messages as one completed or partial protocol result.
@@ -407,7 +408,9 @@ class MyCodec:
         Inputs are internally validated messages. stream_snapshot carries canonical
         messages and indexed blocks for complete or partial stream results, without
         requiring a finish event. borrow retains shared leaves for an internal
-        middleware draft; public results must own their leaves.
+        middleware draft; public results must own their leaves. json_message selects
+        the target decoder's JSON rendering contract; each supplied assistant message
+        must end with its validated JSON TextContent. Middleware retains every block.
         """
         if target_format == "middleware":
             if input_format is None:
@@ -426,8 +429,9 @@ class MyCodec:
                 SemanticLossContext(input_format, target_format, origin_source, "result"),
             )
         target = self._codec(target_format)
+        render_message = target.decoder.json_message if json_message else target.decoder.result
         result = target.translate(
-            lambda: target.decoder.result(
+            lambda: render_message(
                 messages,
                 stream_snapshot=stream_snapshot,
                 semantic_profile=semantic_profile,

@@ -82,6 +82,26 @@ def assert_answer(result, protocol, *, objects, text="answer"):
         assert isinstance(result, dict) and result["content"][0]["text"] == text
 
 
+def assert_json_sdk_answer(result, protocol):
+    """Verify native SDK types and each protocol's structured text contract."""
+    original = 'Here is JSON: ```json\n{"city":"上海"}\n```'
+    generated = '{"city": "上海"}'
+    if protocol == "openai_chat":
+        assert_answer(result, protocol, objects=True, text=generated)
+        assert json.loads(result.content) == {"city": "上海"}
+        return
+    if protocol == "openai_responses":
+        assert isinstance(result, list) and len(result) == 1
+        message = result[0]
+        assert isinstance(message, ResponseOutputMessage)
+        assert all(isinstance(part, ResponseOutputText) for part in message.content)
+    else:
+        message = result
+        assert isinstance(message, AnthropicMessage)
+        assert all(isinstance(part, TextBlock) for part in message.content)
+    assert [part.text for part in message.content] == [original, generated]
+
+
 @pytest.mark.parametrize("protocol", PROTOCOLS)
 @pytest.mark.parametrize("stdio", PROTOCOLS)
 @pytest.mark.parametrize("streaming", [False, True])
@@ -178,8 +198,7 @@ async def test_sdk_ignored_fields_are_not_serialized_during_generation(
     options = dict(messages=[source], tools=protocol_tools("openai_chat"))
     if json_mode:
         result = await llm.generate_json(**options, schema={"type": "object"}, max_retries=2)
-        assert isinstance(result, ChatCompletionMessage)
-        assert json.loads(result.content) == {"city": "上海"}
+        assert_json_sdk_answer(result, "openai_chat")
         assert len(llm.get_last_json_failures()) == 2
     else:
         result = await llm.generate(**options)
@@ -241,13 +260,7 @@ async def test_generate_json_returns_sdk_message_with_json_text(monkeypatch, std
         messages=[sdk_message(stdio)],
         schema={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
     )
-    if stdio == "openai_chat":
-        text = result.content
-    elif stdio == "openai_responses":
-        text = result[0].content[0].text
-    else:
-        text = result.content[0].text
-    assert json.loads(text) == {"city": "上海"}
+    assert_json_sdk_answer(result, stdio)
 
 
 @pytest.mark.parametrize("stdio", PROTOCOLS)
@@ -263,9 +276,7 @@ async def test_json_retries_keep_sdk_output_selection(monkeypatch, stdio, cache)
     result = await llm.generate_json(
         messages=[sdk_message(stdio)], schema={"type": "object"}, max_retries=1
     )
-    assert_answer(
-        result, stdio, objects=True, text=json.dumps({"city": "上海"}, ensure_ascii=False)
-    )
+    assert_json_sdk_answer(result, stdio)
     assert len(llm.get_last_json_failures()) == 1
     assert llm.get_last_usage().input == 2
     assert all(client.closed and client.upstream.closed for client in clients)

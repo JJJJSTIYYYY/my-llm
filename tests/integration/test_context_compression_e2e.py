@@ -64,6 +64,7 @@ async def test_conversation_and_new_user_request_reach_official_sdk(monkeypatch,
     args = json.dumps(payload)
     events = [
         chat_event(
+            content="Original explanation retained alongside the JSON result.",
             calls=[
                 {
                     "index": 0,
@@ -71,7 +72,7 @@ async def test_conversation_and_new_user_request_reach_official_sdk(monkeypatch,
                     "type": "function",
                     "function": {"name": "structured_output", "arguments": args},
                 }
-            ]
+            ],
         ),
         chat_event(finish="tool_calls"),
         {

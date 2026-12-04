@@ -18,7 +18,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 from sensenova_e2e import MODEL, PROTOCOLS, config, model_profile, provider
 
-from my_llm import MyLLM
+from my_llm import MyCodec, MyLLM
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SECRET = re.compile(r"sk-[A-Za-z0-9_-]+")
@@ -98,7 +98,7 @@ async def run_case(messages, key, protocol, scenario, model, max_tokens):
     llm = MyLLM(
         provider=profile,
         model=replace(model_profile(model), supports_function_calling=config(True)),
-        stdio_protocol="openai_chat",
+        stdio_protocol="middleware",
     )
     evidence = {"requests": 0, "tool_schema_inlined": True, "system_instruction": True}
 
@@ -138,12 +138,17 @@ async def run_case(messages, key, protocol, scenario, model, max_tokens):
         )
     try:
         response = await llm.generate_json(
-            messages=[*messages, {"role": "user", "content": instruction}],
+            messages=MyCodec()
+            .encode(
+                messages=[*messages, {"role": "user", "content": instruction}],
+                input_format="openai_chat",
+            )
+            .messages,
             schema=Snapshot,
             max_tokens=max_tokens,
             max_retries=1,
         )
-        output = json.loads(response["content"])
+        output = json.loads(response.content[-1].text)
         Snapshot.model_validate(output)
     finally:
         transport_type.create_client = original_method

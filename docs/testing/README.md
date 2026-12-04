@@ -118,6 +118,11 @@ Ruff、格式和 diff 检查通过。上述均为本地测试/SDK 模拟，本�
 ### 业务工具与结构化文本回归
 
 运行 `uv run pytest -q tests/unit/test_generate_json.py tests/unit/test_json_generation_validation.py`。
+
+当前验收：三种上游 × 四种 stdio × 工具/文本模式移除合成输出调用后追加最终 JSON；
+Chat 有 JSON 时其 `content` 仅包含 JSON，其余 stdio 保留原始文本。思维与业务调用保留，
+重试复用调用排在最终 JSON 之前。仅业务调用时保持原响应。
+Anthropic 等块列表表示验证末尾 JSON 文本块。以上通过本地 SDK 模拟验证，无真实供应商调用。
 验收包括工具声明合并、自定义合成工具名称、四种 stdio 的业务工具续接与缓存开关，
 混合响应的对象校验、JSON 文本返回与工具历史复用，以及三种语义损失策略。
 

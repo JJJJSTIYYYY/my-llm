@@ -34,6 +34,7 @@ from my_llm.codec.shared.options import (
 )
 from my_llm.codec.shared.output import output_chunks, output_messages
 from my_llm.middleware.history import HistoryNormalizer
+from my_llm.middleware.models import AssistantMessage
 from my_llm.middleware.protocol import wire_values
 from my_llm.middleware.usage import Usage
 from my_llm.middleware.validation import (
@@ -644,6 +645,21 @@ class BaseDecoder(ABC):
         conversion uses messages() and retains its structural input checks.
         """
         return self._render_messages(wire_values(messages), **parameters)[0]
+
+    def json_message(self, messages: list[AssistantMessage], **parameters: Any) -> dict | list:
+        """Render complete JSON assistant messages using the target result format.
+
+        Internal generation passes validated typed messages with all original content
+        retained except synthetic output calls, any retained business calls, and a
+        final TextContent containing the validated JSON object. Inputs are borrowed
+        and must not be mutated. Output ownership, semantic-loss handling and SDK
+        construction follow the ordinary result pipeline.
+
+        The default preserves every block through result(). Protocols override this
+        hook to select representable JSON content before their native rendering.
+        Business-only turns without JSON use result() directly.
+        """
+        return self.result(messages, **parameters)
 
     @abstractmethod
     def _messages(

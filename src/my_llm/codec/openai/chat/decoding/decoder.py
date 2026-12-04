@@ -1,6 +1,7 @@
 """openai/chat: intermediate to native output."""
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from itertools import chain
 from typing import Any
 
@@ -38,6 +39,7 @@ from my_llm.codec.shared.input import (
 )
 from my_llm.codec.shared.options import PreparedOptions
 from my_llm.codec.shared.stream import events
+from my_llm.middleware.models import AssistantMessage, TextContent
 from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile, validate_max_tokens
 
@@ -58,6 +60,25 @@ class ChatCompletionsDecoder(BaseDecoder):
     request_schema = parameter_types(AsyncCompletions.create)
     protected_request_fields = constants.REQUEST_ENVELOPE_FIELDS
     request_body_containers = constants.BODY_CONTAINERS
+
+    def json_message(self, messages: list[AssistantMessage], **parameters: Any) -> dict:
+        """Keep only final JSON text while retaining reasoning and business calls.
+
+        Each borrowed message ends with validated JSON TextContent. Discard preceding
+        text so Chat's scalar content contains only JSON. Shallow replacements preserve
+        the source models; result() owns native rendering and final output data.
+        """
+        return self.result(
+            [
+                replace(
+                    message,
+                    content=[part for part in message.content if not isinstance(part, TextContent)]
+                    + [message.content[-1]],
+                )
+                for message in messages
+            ],
+            **parameters,
+        )
 
     def _filter_message(
         self,

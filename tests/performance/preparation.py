@@ -63,7 +63,7 @@ async def measure(workload, mode, *, iterations, warmup):
             client=llm._client_parameters,
             enable_message_cache=cached,
             message_cache_key=llm._message_cache_key,
-        )
+        )()
 
     if mode == "repeat":
         await prepare(history)

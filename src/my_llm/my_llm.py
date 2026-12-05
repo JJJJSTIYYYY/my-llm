@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from asyncio import CancelledError
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, aclosing
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
@@ -329,8 +329,10 @@ class MyLLM:
                 value. Each call owns and closes its SDK client.
             max_tokens: Positive output limit. If absent, inherit the profile default;
                 None is an explicit value and omit removes the configured target key.
-            reasoning: Enable reasoning with medium effort when no effort is given.
-                False conflicts with a non-"none" reasoning_effort.
+            reasoning: True enables reasoning with medium effort when no effort is
+                given. None preserves native defaults when effort is "none".
+                False removes configured enablement and applies the supported
+                "none" effort mapping; it conflicts with a non-"none" effort.
             reasoning_effort: One of none, low, medium, high, xhigh or max, subject to
                 the model's support and configured mapping.
             extra_headers: Request headers merged by key over profile defaults.
@@ -399,21 +401,22 @@ class MyLLM:
             extra_body=extra_body,
             previous_response_id=previous_response_id,
         )
-        prepared, protocol, return_objects = await self._prepare_generation(inputs)
+        prepare, protocol, return_objects = self._prepare_generation(inputs)
+        prepared = await prepare(None)
+        del prepare
         state = StreamState(self.resolved_profile.model)
         result = await self._consume(prepared, state, protocol, as_object=return_objects)
         if not prepared["local"]["stream"]:
             self._last_usage = replace(state.usage) if state.usage is not None else None
         return result
 
-    async def _prepare_generation(
+    def _prepare_generation(
         self,
         inputs: dict,
         *,
         tools_suffix: list[FunctionTool] | None = None,
-        messages_suffix: list[Message] | None = None,
-    ) -> tuple[dict, Protocol, bool]:
-        """Prepare a request, its stdio protocol and SDK output choice without execution."""
+    ) -> tuple[Callable[[list[Message] | None], Awaitable[dict]], Protocol, bool]:
+        """Bind and translate fixed input, retaining an assembler for each attempt."""
         if (
             inputs["previous_response_id"] is not None
             and inputs["previous_response_id"] is not omit
@@ -431,7 +434,7 @@ class MyLLM:
         self._stdio_protocol = protocol
         return_objects = return_objects and protocol != "middleware"
         profile = self.resolved_profile
-        prepared = await self._codec._prepare(
+        prepare = self._codec._prepare(
             inputs,
             profile,
             input_format=protocol,
@@ -439,9 +442,8 @@ class MyLLM:
             enable_message_cache=self.enable_message_cache,
             message_cache_key=self._message_cache_key,
             tools_suffix=tools_suffix,
-            messages_suffix=messages_suffix,
         )
-        return prepared, protocol, return_objects
+        return prepare, protocol, return_objects
 
     async def _consume(
         self,
@@ -679,7 +681,10 @@ class MyLLM:
                 attempt and every validation issue, also available through
                 get_last_json_failures() when a later attempt succeeds.
             ConfigurationError, MessageValidationError, SemanticLossError, StreamError:
-                As for generate. SDK errors retain their original types.
+                As for generate. Provider incomplete/failure errors retain native
+                details and do not trigger JSON retries. Completed responses with
+                malformed tool arguments use the JSONGenerationError path above.
+                SDK errors retain their original types.
             SemanticLossHookException: An application hook fails. Hook failures
                 retain their original cause and never trigger JSON retries.
 
@@ -721,14 +726,11 @@ class MyLLM:
 
         retry_messages: list[Message] = []
 
-        async def prepare():
-            suffix = [InstructionMessage("system", [TextContent(instruction)]), *retry_messages]
-            request, _, return_objects = await self._prepare_generation(
-                inputs, tools_suffix=[tool] if use_tool else None, messages_suffix=suffix
-            )
-            return request, return_objects
-
-        prepared, return_objects = await prepare()
+        prepare, _, return_objects = self._prepare_generation(
+            inputs, tools_suffix=[tool] if use_tool else None
+        )
+        instruction_message = InstructionMessage("system", [TextContent(instruction)])
+        prepared = await prepare([instruction_message])
         failures: list[dict[str, Any]] = []
         self._last_json_failures = failures
         total_usage: Usage | None = None
@@ -809,7 +811,7 @@ class MyLLM:
                 )
             else:
                 retry_messages.append(InstructionMessage("system", [feedback]))
-            prepared, _ = await prepare()
+            prepared = await prepare([instruction_message, *retry_messages])
 
 
 @dataclass(slots=True)

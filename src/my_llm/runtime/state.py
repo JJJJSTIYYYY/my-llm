@@ -6,7 +6,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 from uuid import uuid4
 
-from my_llm.basic.exceptions import IncompleteStreamError
+from my_llm.basic.exceptions import IncompleteStreamError, ResponseIncompleteError
 from my_llm.basic.semantic_loss import Originated
 from my_llm.codec.shared.conversion import arguments, source_protocol
 from my_llm.codec.shared.stream import operations
@@ -121,6 +121,7 @@ class StreamState:
         self._references: dict[tuple[str, int, int], BlockState] = {}
         self._deferred_from: int | None = None
         self.reason: str | None = None
+        self.incomplete_details: dict | None = None
         self.usage: Usage | None = None
         self.source_protocol: str | None = None
         self.terminal = False
@@ -250,6 +251,8 @@ class StreamState:
     def _reason(self, event: dict) -> list[dict]:
         """Record the finish reason and, for finish operations, allowed trailing updates."""
         self.reason = event.get("reason") or self.reason
+        if "incomplete_details" in event:
+            self.incomplete_details = capture(event["incomplete_details"])
         if event["type"] == "finish":
             self.terminal = True
             self._terminal_tail = set(event.get("allow_tail", ()))
@@ -474,13 +477,20 @@ class StreamState:
 
         Cache the canonical final messages and mark the state finished. The caller
         still owns result rendering and publication of the public result/usage.
-        Missing completion raises IncompleteStreamError; malformed tool arguments
-        raise MessageValidationError before tool events are returned.
+        Missing completion raises IncompleteStreamError. A native incomplete
+        termination with tool calls raises ResponseIncompleteError before parsing
+        or publishing their arguments. Otherwise malformed tool arguments raise
+        MessageValidationError before tool events are returned.
         """
         if self.finished:
             raise IncompleteStreamError("stream has already been finalized")
         if not self.terminal:
             raise IncompleteStreamError("stream ended without its protocol's terminal event")
+        if self._deferred_from is not None and self.incomplete_details is not None:
+            raise ResponseIncompleteError(
+                "provider generation ended before tool calls completed",
+                details=self.incomplete_details,
+            )
         # Validate every call before publishing any of them or marking success.
         snapshot = self.result_snapshot()
         result = self._start()

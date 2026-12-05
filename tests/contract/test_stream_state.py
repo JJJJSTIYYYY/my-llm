@@ -392,7 +392,7 @@ def test_invalid_tool_json_does_not_mark_stream_finished_or_mask_partial_text():
         chat_event(
             calls=[{"index": 0, "id": "call_1", "function": {"name": "weather", "arguments": "{"}}]
         ),
-        chat_event(finish="length"),
+        chat_event(finish="tool_calls"),
     ]
     emitted = state.feed(codec._encode_chunks(chunks=native, input_format="openai_chat"))
     assert all(event["type"] != "tool" for event in emitted)

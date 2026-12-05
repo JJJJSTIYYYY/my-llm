@@ -6,6 +6,7 @@ TEXT_PATH = "$.choices[0].delta.content"
 REASONING_PATH = "$.choices[0].delta.reasoning_content"
 MAX_TOKENS_PATH = "$.max_completion_tokens"
 REASONING_EFFORT_PATH = "$.reasoning_effort"
+REASONING_EFFORT_PATHS = (REASONING_EFFORT_PATH, "$.extra_body.reasoning_effort")
 CANDIDATE_COUNT_PATH = "$.n"
 BODY_CANDIDATE_COUNT_PATH = "$.extra_body.n"
 
@@ -53,6 +54,7 @@ CONTENT_REASONING_PARAMETER_BLOCK_PATHS = (
 )
 MIDDLEWARE_FIELD_TO_DELTA_FIELD = {"text": "content", "reasoning": "reasoning_content"}
 FINISH_REASONS = ("stop", "length", "tool_calls", "content_filter", "function_call")
+INCOMPLETE_FINISH_REASONS = ("length", "content_filter")
 RESPONSE_FIELD_TO_MIDDLEWARE_METADATA = (
     ("id", "response_id"),
     ("model", "model"),

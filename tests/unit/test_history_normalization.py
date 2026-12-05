@@ -316,7 +316,7 @@ async def test_all_native_protocol_pairs_repair_tools_before_sdk_validation(
             profile,
             input_format=source,
             client={},
-        )
+        )()
     )["request"]
     validate_request(target, request)
     if target == "openai_chat":
@@ -348,7 +348,7 @@ async def test_all_orphan_results_fail_without_inventing_a_user_prompt(profile_f
                 profile_factory(target, supports_function_calling=config(True)),
                 input_format="middleware",
                 client={},
-            )
+            )()
         )["request"]
 
 
@@ -374,7 +374,7 @@ async def test_orphan_message_is_removed_with_all_its_text_in_every_target(profi
             profile_factory(target, supports_function_calling=config(True)),
             input_format="middleware",
             client={},
-        )
+        )()
     )["request"]
     validate_request(target, request)
     assert "discarded" not in str(request)
@@ -414,7 +414,7 @@ async def test_native_idless_results_are_discarded_before_missing_results_are_pa
             profile,
             input_format=source,
             client={},
-        )
+        )()
     )["request"]
     validate_request(target, request)
     assert "discarded" not in str(request)

@@ -310,16 +310,18 @@ class ToolMessage(Message):
         return _located(result, self.origin)
 
 
-def messages_from_wire(values: list) -> list[Message]:
+def messages_from_wire(values: list, *, borrow: bool = False) -> list[Message]:
     """Validate canonical message structure and build typed middleware models.
 
     Preserve source paths and protocol/item identity. Model readers capture
     mutable argument/schema data where required; untagged tool-result values
     become text parts. This boundary checks wire structure, while generation
     history association checks remain in BaseDecoder.request.
+    borrow=True is reserved for an internal conversion whose final output owns
+    its mutable leaves; ordinary readers capture those leaves here.
     """
     validate_messages(values)
-    return messages_from_validated_wire(values)
+    return messages_from_validated_wire(values, borrow=borrow)
 
 
 def messages_from_validated_wire(values: list, *, borrow: bool = False) -> list[Message]:
@@ -394,9 +396,14 @@ class FunctionTool(ProtocolValue):
         return _located({"functions": [_located(function, self.origin)]}, self.origin)
 
 
-def tools_from_wire(values: list) -> list[FunctionTool]:
+def tools_from_wire(values: list, *, borrow: bool = False) -> list[FunctionTool]:
     """Read canonical function declarations without swallowing application errors."""
     validate_tools(values)
+    return tools_from_validated_wire(values, borrow=borrow)
+
+
+def tools_from_validated_wire(values: list, *, borrow: bool = False) -> list[FunctionTool]:
+    """Build checked tool models, borrowing leaves only for an internal conversion."""
     result = []
     for index, tool in enumerate(values):
         for fn in tool["functions"]:
@@ -404,7 +411,7 @@ def tools_from_wire(values: list) -> list[FunctionTool]:
                 FunctionTool(
                     fn["name"],
                     fn.get("description"),
-                    capture(fn.get("parameters")),
+                    fn.get("parameters") if borrow else capture(fn.get("parameters")),
                     fn.get("strict"),
                     Origin.from_value(fn, f"$.tools[{index}]"),
                 )

@@ -459,6 +459,29 @@ class BaseDecoder(ABC):
         Finally native_request filters and validates the assembled
         SDK arguments. Cache publication and semantic-loss policy belong to BaseCodec.
         """
+        native_messages, native_tools, options = self._translate_request(
+            messages, tools, profile, options=options, **parameters
+        )
+        return self._assemble_request(
+            native_messages,
+            native_tools,
+            profile,
+            options,
+            message_transform=message_transform,
+            messages_suffix=messages_suffix,
+            **parameters,
+        )
+
+    def _translate_request(
+        self,
+        messages: list,
+        tools: list | None,
+        profile: ResolvedProfile,
+        *,
+        options: PreparedOptions | None = None,
+        **parameters: Any,
+    ) -> tuple[list, list | None, PreparedOptions]:
+        """Validate and translate the fixed input batch once before request assembly."""
         messages = wire_values(messages)
         tools = wire_values(tools) if tools is not None else None
         history = HistoryNormalizer(
@@ -476,6 +499,21 @@ class BaseDecoder(ABC):
         # These internal translations borrow intermediate application leaves.
         # native_request establishes the independently mutable SDK ownership.
         native_messages = self._messages(messages, profile, **parameters)
+        native_tools = self._tools(tools, profile, **parameters) if tools is not None else None
+        return native_messages, native_tools, options
+
+    def _assemble_request(
+        self,
+        native_messages: list,
+        native_tools: list | None,
+        profile: ResolvedProfile,
+        options: PreparedOptions,
+        *,
+        message_transform: Callable[[list], list] | None = None,
+        messages_suffix: list | None = None,
+        **parameters: Any,
+    ) -> dict:
+        """Assemble one owned request from translated input and its current suffix."""
         if message_transform is not None:
             batch_size = len(native_messages)
             native_messages = message_transform(native_messages)
@@ -487,7 +525,6 @@ class BaseDecoder(ABC):
                 *native_messages,
                 *self._messages(suffix_history.finish(), profile, **parameters),
             ]
-        native_tools = self._tools(tools, profile, **parameters) if tools is not None else None
         request = self.assemble_request(
             native_messages,
             native_tools,
@@ -500,41 +537,53 @@ class BaseDecoder(ABC):
         return self.native_request(request, profile, **parameters)
 
     @final
-    @_collect_translation
-    def prepare(self, intermediate: dict, client: dict) -> dict:
-        """Return client, request and local dictionaries for a complete encoded call.
+    def prepare(self, intermediate: dict, client: dict) -> Callable[[list | None], dict]:
+        """Translate fixed input and return the assembler used by every attempt.
 
         intermediate is the dictionary from BaseEncoder.request; client contains
-        prepared connection arguments. local contains the stream flag.
+        prepared connection arguments. Each assembled local contains the stream flag.
         This method creates no SDK clients and sends no network request.
 
-        Validate generation controls once and pass the typed middleware plus any
-        translated-history transform into request(). Return separate client, request and local
-        dictionaries so transport execution needs no profile or raw user options.
+        Validate controls and translate the input once. The returned callable takes
+        request-only middleware messages, then assembles, filters and validates a
+        fresh SDK request. It borrows the translated prefix; final filtering owns
+        every payload delivered to transport.
         """
         profile = intermediate["profile"]
         parameters = {
             key: value
             for key, value in intermediate.items()
-            if key not in ("profile", "middleware", "message_transform", "messages_suffix")
+            if key not in ("profile", "middleware", "message_transform")
         }
         api_key = parameters.pop("api_key", None)
         if api_key is not None:
             client = self._prepare_client(profile, client, api_key)
         options = self.validate_parameters(profile, **parameters)
-        return {
-            "client": client,
-            "request": self.request(
-                intermediate["middleware"].messages,
-                intermediate["middleware"].tools,
-                profile,
-                options=options,
-                message_transform=intermediate.get("message_transform"),
-                messages_suffix=intermediate.get("messages_suffix"),
-                **parameters,
-            ),
-            "local": {"stream": parameters["stream"]},
-        }
+        native_messages, native_tools, options = self._translate_request(
+            intermediate["middleware"].messages,
+            intermediate["middleware"].tools,
+            profile,
+            options=options,
+            **parameters,
+        )
+
+        def assemble(messages_suffix: list | None = None) -> dict:
+            """Build this attempt without changing the translated input batch."""
+            return {
+                "client": client,
+                "request": self._assemble_request(
+                    native_messages,
+                    native_tools,
+                    profile,
+                    options,
+                    message_transform=intermediate.get("message_transform"),
+                    messages_suffix=messages_suffix,
+                    **parameters,
+                ),
+                "local": {"stream": parameters["stream"]},
+            }
+
+        return assemble
 
     def _prepare_client(self, profile: ResolvedProfile, client: dict, api_key: str | Omit) -> dict:
         """Override one call's authentication without changing prepared defaults."""
@@ -619,6 +668,12 @@ class BaseDecoder(ABC):
         """Return independent native tool declarations from intermediate values."""
         values = wire_values(values)
         validate_tools(values)
+        return self._render_tools(values, profile, **parameters)
+
+    def _render_tools(
+        self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
+    ) -> list[dict]:
+        """Filter checked tools and own the target declarations."""
         values = self._supported_tools(values, profile)
         return capture(self._tools(values, profile, **parameters))
 
@@ -630,6 +685,12 @@ class BaseDecoder(ABC):
         """Return native event dictionaries from the supplied intermediate events."""
         values = wire_values(values)
         validate_events(values)
+        return self._render_chunks(values, profile, **parameters)
+
+    def _render_chunks(
+        self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
+    ) -> list[dict]:
+        """Render checked public events or a validated internal event fragment."""
         values = output_chunks(values, parameters.pop("semantic_profile", None))
         return self._chunks(values, profile, **parameters)
 

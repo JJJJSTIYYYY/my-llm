@@ -267,6 +267,8 @@ def _operation(value, tolerate_auxiliary: bool = False) -> None:
         _member(value, "values", _object)
     elif kind == "snapshot":
         _member(value, "blocks", _snapshot)
+    elif kind in ("reason", "finish") and "incomplete_details" in value:
+        _member(value, "incomplete_details", _object)
 
 
 def _operations(values, tolerate_auxiliary: bool = False) -> None:
@@ -434,7 +436,8 @@ def validate_operations(
 ) -> None:
     """Check encoded batches and their operations before state-machine dispatch.
 
-    Partial block updates stay partial; finish may reuse an earlier reason.
+    Partial block updates stay partial; finish may reuse an earlier reason and
+    native incomplete_details supplied by a reason operation.
     Runtime conversion enables tolerate_auxiliary so usage/metadata payloads are
     left to their defensive handlers. Explicit validation is strict by default.
     """

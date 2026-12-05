@@ -5,6 +5,8 @@
 
 | 记录 | 类型 | 状态 |
 | --- | --- | --- |
+| [2026-12-05 翻译调用链](2026-12-05-pipeline-work.md) | 重复工作修复 | Responses 参数解析一次，固定输入翻译复用于重试，convert 移除重复边界成本 |
+| [2026-12-05 推理关闭与不完整工具](2026-12-05-reasoning-and-incomplete-tools.md) | 三协议根因与修复记录 | 区分显式关闭与默认推理，保留未完成终止原因及可序列化错误详情 |
 | [2026-12-01 中间表示](2026-12-01-intermediate-representations.md) | 优化与影响评估 | Encoder 直接生成 StreamBatch；模型直通评估后不推进；functions 分组不改 |
 | [2026-11-30 middleware 消息用量](2026-11-30-message-usage.md) | 并发契约与修复记录 | 最终 middleware 回复携带请求独立的 Usage，实例访问器标注为并发不可靠 |
 | [2026-11-30 非流式 generate 用量](2026-11-30-nonstream-usage.md) | 契约调整与修复记录 | 非流式成功返回前发布本次用量，保持 JSON 重试仅在最终成功后发布 |

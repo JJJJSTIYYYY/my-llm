@@ -1,6 +1,6 @@
 """Reusable, profile-independent conversion among registered protocols."""
 
-from collections.abc import Callable, MutableMapping
+from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any
 
 from my_llm.basic.exceptions import (
@@ -32,11 +32,11 @@ from my_llm.middleware.models import (
     FunctionTool,
     Message,
     messages_from_validated_wire,
-    tools_from_wire,
+    tools_from_validated_wire,
 )
 from my_llm.middleware.protocol import ProtocolMiddleWare, generation_input, wire_values
 from my_llm.middleware.stream import MessageEvent, StreamBatch
-from my_llm.middleware.validation import validate_complete_stream, validate_messages
+from my_llm.middleware.validation import validate_complete_stream, validate_messages, validate_tools
 from my_llm.profile.configuration import Protocol, ProtocolDefaults
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import Omit
@@ -282,7 +282,7 @@ class MyCodec:
         inputs.update(messages=history, tools=values)
         return protocol
 
-    async def _prepare(
+    def _prepare(
         self,
         inputs: dict,
         profile: ResolvedProfile,
@@ -292,9 +292,8 @@ class MyCodec:
         enable_message_cache: bool = False,
         message_cache_key: str | None = None,
         tools_suffix: list[FunctionTool] | None = None,
-        messages_suffix: list[Message] | None = None,
-    ) -> dict:
-        """Prepare one complete generation call and await registered request hooks.
+    ) -> Callable[[list[Message] | None], Awaitable[dict]]:
+        """Translate fixed generation input and return its request assembler.
 
         Args:
             inputs: MyLLM.generate options as a dictionary, including messages, tools
@@ -306,18 +305,18 @@ class MyCodec:
             enable_message_cache: Append translated incremental input to cached history.
             message_cache_key: Unique instance key required when caching is enabled.
             tools_suffix: Generated tools appended to source declarations, if supplied.
-            messages_suffix: Request-only middleware messages, with tool associations repaired
-                independently of the input batch; excluded from history cache.
 
         Returns:
-            Dictionary with client (SDK constructor arguments), request (SDK call
-            arguments), and local (stream flag) entries.
+            An asynchronous callable accepting request-only middleware messages.
+            Each call returns client, request and local dictionaries after full
+            request validation and external semantic-loss handling. The encoded
+            and translated input batch is reused within this generation only.
 
         Raises:
             ConfigurationError: Generation options or target request are invalid.
             MessageValidationError: Messages, tools or their associations are invalid.
-            SemanticLossError: Content or controls are unsupported by the target and
-                the active loss policy is "raise".
+            SemanticLossError: Raised by the returned assembler when content or
+                controls are unsupported and the active loss policy is "raise".
 
         Native input goes through its source encoder; typed middleware input goes
         through generation_input instead. Both paths converge on the upstream
@@ -327,8 +326,9 @@ class MyCodec:
         Message caching stages only the current batch's native translation, after
         association validation. It joins prior translated history during assembly
         and publishes it through BaseCodec.prepare before semantic-loss adaptation.
-        No SDK client is created or upstream model request sent here. Explicit
-        asynchronous request hooks may perform their own I/O before returning.
+        No SDK client is created or upstream model request sent here. The returned
+        assembler applies external loss handling after constructing the complete
+        request; explicit asynchronous hooks may then perform their own I/O.
         """
         if enable_message_cache and message_cache_key is None:
             raise ConfigurationError("message caching requires an instance key")
@@ -347,8 +347,6 @@ class MyCodec:
             intermediate["middleware"].tools = (
                 source_tools + tools_suffix if source_tools is not None else tools_suffix
             )
-        if messages_suffix is not None:
-            intermediate["messages_suffix"] = messages_suffix
         target = self._codec(profile.protocol)
         batch = None
         if enable_message_cache:
@@ -357,7 +355,7 @@ class MyCodec:
                 message_cache_key, fingerprint=self._message_cache.fingerprint(inputs["messages"])
             )
             intermediate["message_transform"] = batch.append
-        return await target.prepare(
+        return target.prepare(
             intermediate,
             client,
             SemanticLossContext(
@@ -479,6 +477,28 @@ class MyCodec:
         unregistered protocols raise UnsupportedProviderError.
         A missing optional SDK for a built-in protocol raises ModuleNotFoundError.
         """
+        return self._encode(
+            messages,
+            tools,
+            input_format=input_format,
+            profile=profile,
+            chunks=chunks,
+            borrow=False,
+            **parameters,
+        )
+
+    def _encode(
+        self,
+        messages=None,
+        tools=None,
+        *,
+        input_format: Protocol,
+        profile: ResolvedProfile | None = None,
+        chunks=None,
+        borrow: bool,
+        **parameters: Any,
+    ) -> ProtocolMiddleWare:
+        """Encode with owned public leaves or borrowed transient conversion leaves."""
         codec = self._codec(input_format)
         stream = None
         if chunks is not None:
@@ -492,10 +512,12 @@ class MyCodec:
             else:
                 stream = []
         return ProtocolMiddleWare(
-            messages=codec.encode_messages(messages, profile, **parameters)
+            messages=codec.encode_messages(messages, profile, borrow=borrow, **parameters)
             if messages is not None
             else None,
-            tools=codec.encode_tools(tools, profile, **parameters) if tools is not None else None,
+            tools=codec.encode_tools(tools, profile, borrow=borrow, **parameters)
+            if tools is not None
+            else None,
             stream=stream,
         )
 
@@ -543,7 +565,33 @@ class MyCodec:
         Use convert for direct standard-to-standard conversion. Live asynchronous
         consumption is available through MyLLM.generate(stream=True).
         """
+        messages = wire_values(messages) if messages is not None else None
+        tools = wire_values(tools) if tools is not None else None
         chunks = wire_values(chunks) if chunks is not None else None
+        if messages is not None:
+            validate_messages(messages)
+        if tools is not None:
+            validate_tools(tools)
+        return self._decode_collections(
+            messages,
+            tools,
+            chunks=chunks,
+            target_format=target_format,
+            profile=profile,
+            **parameters,
+        )
+
+    def _decode_collections(
+        self,
+        messages=None,
+        tools=None,
+        *,
+        target_format: Protocol,
+        profile: ResolvedProfile | None = None,
+        chunks=None,
+        **parameters: Any,
+    ) -> dict:
+        """Bind complete-stream context and render checked middleware collections."""
         metadata = None
         if chunks is not None:
             validate_complete_stream(chunks)
@@ -595,13 +643,11 @@ class MyCodec:
                 """Validate and project selected middleware outputs with source capability rules."""
                 result = {}
                 if messages is not None:
-                    values = wire_values(messages)
-                    validate_messages(values)
                     result["messages"] = messages_from_validated_wire(
-                        output_messages(values, semantic_profile)
+                        output_messages(messages, semantic_profile)
                     )
                 if tools is not None:
-                    result["tools"] = tools_from_wire(wire_values(tools))
+                    result["tools"] = tools_from_validated_wire(tools)
                 if chunks is not None:
                     result["chunks"] = _public_events(
                         output_chunks(chunks, semantic_profile),
@@ -625,7 +671,9 @@ class MyCodec:
             result = {}
             for kind, values in (("messages", messages), ("tools", tools), ("chunks", chunks)):
                 if values is not None:
-                    result[kind] = getattr(codec, f"decode_{kind}")(values, profile, **parameters)
+                    result[kind] = getattr(codec.decoder, f"_render_{kind}")(
+                        values, profile, **parameters
+                    )
             return result
 
         return codec.translate(
@@ -666,11 +714,13 @@ class MyCodec:
         Use MessageStream for live events rather than converting successive fragments
         with this method.
         """
-        intermediate = self.encode(messages, tools, input_format=input_format, chunks=chunks)
-        return self.decode(
-            messages=intermediate.messages,
-            tools=intermediate.tools,
-            chunks=intermediate.stream,
+        intermediate = self._encode(
+            messages, tools, input_format=input_format, chunks=chunks, borrow=True
+        )
+        return self._decode_collections(
+            messages=wire_values(intermediate.messages) if messages is not None else None,
+            tools=wire_values(intermediate.tools) if tools is not None else None,
+            chunks=wire_values(intermediate.stream) if chunks is not None else None,
             target_format=target_format,
             profile=profile,
             input_format=input_format,

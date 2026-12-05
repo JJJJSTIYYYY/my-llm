@@ -437,7 +437,7 @@ async def prepare(llm, messages, tools):
             llm.resolved_profile,
             input_format=llm.stdio_protocol,
             client=llm._client_parameters,
-        )
+        )()
     )["request"]
 
 

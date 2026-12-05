@@ -31,6 +31,7 @@ from my_llm.middleware.stream import StreamBatch
 from my_llm.middleware.usage import Usage
 from my_llm.profile.resolution import ResolvedProfile
 from my_llm.profile.types import Parameter
+from my_llm.utils.data import capture
 
 
 class ChatCompletionsEncoder(BaseEncoder):
@@ -255,7 +256,7 @@ class ChatCompletionsEncoder(BaseEncoder):
         for event_index, event in enumerate(chunks):
             if event.get("type") == "error" or event.get("error"):
                 raise ResponseFailedError(
-                    "provider generation failed", details=event.get("error", event)
+                    "provider generation failed", details=capture(event.get("error", event))
                 )
             custom_event = any(
                 self.parameter_matches_event(event, profile, name, native=False)
@@ -324,6 +325,11 @@ class ChatCompletionsEncoder(BaseEncoder):
                             "type": "finish",
                             "reason": choice["finish_reason"],
                             "allow_tail": ["metadata", "usage"],
+                            **(
+                                {"incomplete_details": {"finish_reason": choice["finish_reason"]}}
+                                if choice["finish_reason"] in constants.INCOMPLETE_FINISH_REASONS
+                                else {}
+                            ),
                         }
                     )
             event_path = f"$.chunks[{chunk_offset + event_index}]"

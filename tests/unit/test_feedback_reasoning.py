@@ -72,7 +72,7 @@ async def test_feedback_selects_history_without_semantic_loss(
                 profile,
                 input_format="middleware",
                 client={},
-            )
+            )()
         )["request"]
 
     draft = await prepare()
@@ -158,7 +158,7 @@ async def test_tool_feedback_keeps_split_responses_reasoning_and_native_item_ids
             ),
             input_format=input_format,
             client={},
-        )
+        )()
     )["request"]
     assert ("tool reasoning" in str(draft)) is (target == "openai_responses")
     assert "plain reasoning" not in str(draft)
@@ -210,7 +210,7 @@ async def test_feedback_cache_commits_filtered_history_without_hook_edits(profil
                 client={},
                 enable_message_cache=True,
                 message_cache_key="feedback-test",
-            )
+            )()
 
         (await prepare())
     cached = codec._message_cache.get("feedback-test")
@@ -271,7 +271,7 @@ async def test_empty_reasoning_feedback_depends_on_history_policy_not_generation
             profile,
             input_format="middleware",
             client={},
-        )
+        )()
     )["request"]
     expected = has_calls and mode in ("always", "when_tool_calls")
     assert (field in request["messages"][0]) is expected
@@ -320,7 +320,7 @@ async def test_empty_reasoning_is_not_injected_when_reasoning_is_unsupported(
             profile,
             input_format="middleware",
             client={},
-        )
+        )()
     )["request"]
     assert field not in request["messages"][0]
 
@@ -349,7 +349,7 @@ async def test_unsupported_reasoning_is_loss_regardless_of_feedback(
                 profile,
                 input_format="middleware",
                 client={},
-            )
+            )()
         )["request"]
 
     losses = None
@@ -531,7 +531,7 @@ async def test_history_tool_calls_and_results_are_losses_without_tool_definition
                 profile_factory(protocol, supports_function_calling=config(False)),
                 input_format="middleware",
                 client={},
-            )
+            )()
         )["request"]
 
     losses = None

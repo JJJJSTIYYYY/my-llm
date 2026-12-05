@@ -109,11 +109,18 @@ class IncompleteStreamError(StreamError):
 
 
 class ResponseFailedError(StreamError):
-    """A Responses failure/error event was received."""
+    """A provider failure/error event was received."""
 
 
 class ResponseIncompleteError(IncompleteStreamError):
-    """The Responses API reported an incomplete response."""
+    """The provider reported an incomplete response or unfinished tool calls.
+
+    Responses incomplete events raise immediately. Chat and Anthropic retain
+    native truncation/filtering details and raise at EOF when tool calls are
+    present, before parsing or publishing their arguments. Text-only termination
+    retains its finish reason and can still be converted as partial content.
+    details contains the native incomplete/finish/stop payload when available.
+    """
 
 
 class JSONGenerationError(MyLLMError, ValueError):

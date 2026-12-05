@@ -47,7 +47,7 @@ async def test_cached_nested_arguments_are_captured_only_for_storage_and_final_r
             client=llm._client_parameters,
             enable_message_cache=True,
             message_cache_key=llm._message_cache_key,
-        )
+        )()
 
     first = await prepare()
     assert len(copies) == 2
@@ -86,7 +86,7 @@ async def test_warm_incremental_prepare_skips_old_translation_and_type_compilati
             client=llm._client_parameters,
             enable_message_cache=True,
             message_cache_key=llm._message_cache_key,
-        )
+        )()
 
     (await prepare(first))
     cache = llm._codec._message_cache

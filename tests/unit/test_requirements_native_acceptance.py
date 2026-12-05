@@ -32,7 +32,7 @@ async def prepare(codec, messages, source, profile):
             profile,
             input_format=source,
             client=codec._client_parameters(profile),
-        )
+        )()
     )["request"]
 
 
@@ -117,7 +117,7 @@ async def test_empty_tool_schema_is_preserved_or_reported_with_complete_draft(
     request = (
         await codec._prepare(
             inputs, profile, input_format="openai_chat", client=codec._client_parameters(profile)
-        )
+        )()
     )["request"]
     actual = (
         request["tools"][0]["function"]["parameters"]

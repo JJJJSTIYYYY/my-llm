@@ -128,7 +128,7 @@ async def test_message_name_request_policies_use_complete_sdk_draft(
             profile,
             input_format="openai_chat",
             client={},
-        )
+        )()
 
     if policy == "raise":
         with pytest.raises(SemanticLossError) as caught:
@@ -374,7 +374,7 @@ async def test_request_hook_can_move_images_in_place_on_the_final_sdk_request(pr
         profile,
         input_format="anthropic",
         client=codec._client_parameters(profile),
-    )
+    )()
     assert saved == [prepared["request"]]
     assert saved[0] is prepared["request"]
     assert (
@@ -551,7 +551,7 @@ async def test_unsupported_images_report_original_values_and_complete_draft(
                     profile,
                     input_format="openai_chat",
                     client={},
-                )
+                )()
             )
     error = caught.value
     assert error.context.source_protocol == "openai_chat"
@@ -578,7 +578,7 @@ async def test_enabled_vision_preserves_supported_images_in_requests(profile_fac
         profile_factory(target, supports_vision=config(True)),
         input_format="openai_chat",
         client={},
-    )
+    )()
     assert "aW1hZ2U=" in str(prepared["request"])
 
 
@@ -593,7 +593,7 @@ async def test_images_in_tool_results_are_model_capability_losses(profile_factor
                 profile_factory(target, supports_function_calling=config(True)),
                 input_format="anthropic",
                 client={},
-            )
+            )()
         )
     assert [item.origin_path for item in caught.value.losses] == [
         "$.messages[1].content[0].content[1]",
@@ -628,7 +628,7 @@ async def test_vision_loss_policies_and_cache_keep_the_complete_filtered_transla
             client={},
             enable_message_cache=True,
             message_cache_key="vision-test",
-        )
+        )()
         assert "aW1hZ2U=" not in str(prepared)
         if policy == "hook":
             assert observed[-1] is prepared["request"]
@@ -649,7 +649,7 @@ async def test_vision_loss_raise_commits_filtered_cache_before_the_adaptor(profi
                     client={},
                     enable_message_cache=True,
                     message_cache_key="vision-test",
-                )
+                )()
             )
     cached = codec._message_cache.get("vision-test")
     assert len(cached) == 2
@@ -663,7 +663,7 @@ async def test_typed_images_keep_the_original_object_as_loss_value(profile_facto
         (
             await MyCodec()._prepare(
                 complete_inputs(messages), profile_factory(), input_format="middleware", client={}
-            )
+            )()
         )
     assert caught.value.losses.items[0].origin_value is image
     assert caught.value.losses.items[0].origin_path == "$.messages[0].content[0]"

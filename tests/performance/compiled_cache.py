@@ -40,7 +40,7 @@ async def benchmark(protocol, iterations, warmup):
     async def prepare():
         return await llm._codec._prepare(
             inputs, llm.resolved_profile, input_format=protocol, client=llm._client_parameters
-        )
+        )()
 
     (await prepare())
     before = caches()

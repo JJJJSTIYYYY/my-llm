@@ -35,7 +35,7 @@ async def test_object_and_array_tool_results_prepare_as_text_in_every_direction(
         profile,
         input_format=source,
         client=codec._client_parameters(profile),
-    )
+    )()
     assert json.loads(native_result_text(target, prepared["request"])) == payload
     assert messages == before
 

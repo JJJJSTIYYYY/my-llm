@@ -48,6 +48,8 @@
 
 面向审查者和维护者。根因、修复记录与明确不修复的决定统一从[审查目录](reviews/README.md)进入。
 
+- [翻译调用链修复](reviews/2026-12-05-pipeline-work.md)：固定输入复用、工具参数单次解析及转换所有权。
+- [推理关闭与不完整工具修复](reviews/2026-12-05-reasoning-and-incomplete-tools.md)：2.3.2 问题及三协议横向修复。
 - [公开流翻译与业务入口修复](reviews/2026-11-22-public-stream-fix.md)：PR #2 报告的问题、独立实现及验证范围。
 - [协议转换与公开接口审计](reviews/2026-11-22-codec-audit.md)：A01—A05 的证据、业务影响与不修复决定。
 - [空推理字符串修复记录](reviews/2026-11-06-empty-reasoning.md)：原始反馈与空文本的处理边界。

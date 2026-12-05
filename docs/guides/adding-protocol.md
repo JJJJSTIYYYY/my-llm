@@ -74,12 +74,15 @@ Decoder.result 默认返回首条消息；Responses 等协议可覆盖为列表�
 
 ## Decoder 的固定请求流程
 
-Decoder.prepare(intermediate, client) 返回 {client, request, local} 三部分字典：
-client 是 SDK 构造参数，request 是 SDK 调用参数，local 包含 stream。
-完整准备路径每次只调用一次 validate_parameters 返回 PreparedOptions，再交给 request。
+Decoder.prepare(intermediate, client) 翻译固定输入，返回接受 messages_suffix 的组装函数。
+组装函数每次返回 {client, request, local} 三部分字典：client 是 SDK 构造参数，
+request 是 SDK 调用参数，local 包含 stream。BaseCodec.prepare 在其外层应用异步语义损失策略。
+完整准备路径只调用一次 validate_parameters 返回 PreparedOptions。
 内部 Decoder.request 未收到 options 时准备一次；已提供时直接复用。
 
 request 依次翻译消息／工具、request_parameters、assemble_request、native_request。
+普通生成和 JSON 重试共用固定输入翻译与请求组装两个阶段；重试只翻译变化的后缀。
+不能根据外部语义损失 hook 改变原生映射、参数支持判定或主链路的阶段划分。
 `_messages` 接收已验证的 `Iterable[dict]`，在原有循环中读取即可；不要预先转成列表或重复消费。
 修复视图会在该次迭代中省略已丢弃消息，并呈现必要的空工具结果。
 assemble_request(messages, tools, profile, *, request: dict, **parameters) 只写入消息和工具，

@@ -100,6 +100,7 @@ INPUT_JSON_DELTA = "input_json_delta"
 # Stream routing, metadata and finish reasons.
 THINKING_SIGNATURE_DELTA_TYPES = (THINKING_DELTA, SIGNATURE_DELTA)
 STOP_METADATA_FIELDS = ("stop_reason", "stop_sequence")
+INCOMPLETE_STOP_REASONS = ("max_tokens", "model_context_window_exceeded", "refusal")
 RESPONSE_FIELD_TO_MIDDLEWARE_METADATA = (("id", "response_id"), ("model", "model"))
 DELTA_TYPE_TO_MIDDLEWARE_FIELD = {
     TEXT_DELTA: "text",
@@ -128,6 +129,7 @@ STOP_REASON_TO_MIDDLEWARE_REASON = {
     "stop_sequence": "stop",
     "tool_use": "tool_calls",
     "max_tokens": "length",
+    "model_context_window_exceeded": "length",
     "refusal": "content_filter",
 }
 MIDDLEWARE_REASON_TO_STOP_REASON = {

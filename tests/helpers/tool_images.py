@@ -150,7 +150,7 @@ async def prepare(llm, messages, **options):
             client=llm._client_parameters,
             enable_message_cache=llm.enable_message_cache,
             message_cache_key=llm._message_cache_key,
-        )
+        )()
     )["request"]
 
 

@@ -170,7 +170,7 @@ class AnthropicEncoder(BaseEncoder):
         for event_index, event in enumerate(chunks):
             if event.get("type") == "error" or event.get("error"):
                 raise ResponseFailedError(
-                    "provider generation failed", details=event.get("error", event)
+                    "provider generation failed", details=capture(event.get("error", event))
                 )
             kind = event.get("type")
             index = event.get("index", 0)
@@ -255,6 +255,15 @@ class AnthropicEncoder(BaseEncoder):
                             "type": "reason",
                             "reason": constants.STOP_REASON_TO_MIDDLEWARE_REASON.get(
                                 reason, reason
+                            ),
+                            **(
+                                {
+                                    "incomplete_details": select(
+                                        delta, *constants.STOP_METADATA_FIELDS
+                                    )
+                                }
+                                if reason in constants.INCOMPLETE_STOP_REASONS
+                                else {}
                             ),
                         }
                     )

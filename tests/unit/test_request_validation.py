@@ -237,7 +237,7 @@ async def test_cached_translation_is_filtered_again_without_readding_unsupported
                 client=llm._client_parameters,
                 enable_message_cache=True,
                 message_cache_key=llm._message_cache_key,
-            )
+            )()
         )["request"]
 
     first = await prepare("initial")

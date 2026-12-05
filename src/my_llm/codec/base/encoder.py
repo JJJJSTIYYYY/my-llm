@@ -131,17 +131,31 @@ class BaseEncoder(ABC):
 
     @final
     def messages(
-        self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
+        self,
+        values: list,
+        profile: ResolvedProfile | None = None,
+        *,
+        borrow: bool = False,
+        **parameters: Any,
     ) -> list[Message]:
-        """Return supported middleware messages; silently discard unsupported fields."""
-        return messages_from_wire(self._messages(dictionaries(values), profile, **parameters))
+        """Project supported messages, borrowing leaves only for an internal conversion."""
+        return messages_from_wire(
+            self._messages(dictionaries(values), profile, **parameters), borrow=borrow
+        )
 
     @final
     def tools(
-        self, values: list, profile: ResolvedProfile | None = None, **parameters: Any
+        self,
+        values: list,
+        profile: ResolvedProfile | None = None,
+        *,
+        borrow: bool = False,
+        **parameters: Any,
     ) -> list[FunctionTool]:
-        """Return SDK-independent function declarations with owned application data."""
-        return tools_from_wire(self._tools(dictionaries(values), profile, **parameters))
+        """Project functions, owning leaves unless an internal conversion borrows them."""
+        return tools_from_wire(
+            self._tools(dictionaries(values), profile, **parameters), borrow=borrow
+        )
 
     @final
     def chunks(

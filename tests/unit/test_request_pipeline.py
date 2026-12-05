@@ -60,9 +60,14 @@ async def test_complete_call_passes_through_codec_with_explicit_destinations(
         return result
 
     def decode(self, intermediate, client):
-        result = decoder_prepare(self, intermediate, client)
-        outputs.append(result)
-        return result
+        assemble = decoder_prepare(self, intermediate, client)
+
+        def build(messages_suffix=None):
+            result = assemble(messages_suffix)
+            outputs.append(result)
+            return result
+
+        return build
 
     def connection(self, profile):
         client_preparations.append(profile)

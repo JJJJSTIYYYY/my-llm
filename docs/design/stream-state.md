@@ -48,7 +48,7 @@
 | block_append | 追加独立完整块，不携带源引用。 |
 | block_stop | 源协议关闭指定块。 |
 | snapshot | 保存已识别的终态块，并使用与实时操作一致的源引用协调每个块；不附加原始消息。 |
-| metadata / usage / reason / finish | 更新已识别的响应级信息并标记协议终态；未知原生事件不透传。 |
+| metadata / usage / reason / finish | 更新已识别的响应级信息并标记协议终态；reason / finish 可携带协议实现声明的 incomplete_details；未知原生事件不透传。 |
 
 上表就是状态机接受的全部操作：三种协议的 Encoder 只产出这些类型，其他操作（例如引用注释）
 既不产生也不处理，收到未知类型会直接报错。因此增加响应语义时需要同时修改 Encoder 与状态机。
@@ -105,6 +105,14 @@ EOF 本身不代表成功，必须收到源协议的终止操作。重复原生�
 这项选择不在共享状态机中按厂商名判断。
 `finished` 仅在验证及完成事件生成成功后设置。失败的部分消息不会解析未完成工具 JSON，
 也不会把它当作可执行调用返回。原生 failed/incomplete 事件仍由 Encoder 抛出既有异常。
+
+Responses 的工具 item.done 只登记项头及工具引用，保留它与后续内容的顺序；
+完整参数在 response.completed 的最终快照中解析一次，工具仍等待成功 EOF 后发布。
+incomplete / failed 事件继续保留原生终止原因；若上游直接 EOF，仍报告缺少协议终态。
+Chat / Anthropic 的截断或过滤终止没有独立 incomplete 事件；各 Encoder 负责分类原生停止原因，
+在 reason / finish 操作上携带 `incomplete_details`，状态机保留该原生详情，不识别协议字段。
+EOF 时若存在工具调用及该详情，状态机在物化参数前抛出 `ResponseIncompleteError`，
+即使工具 JSON 恰好完整也不发布调用。纯文本终止仍按原有停止原因转换；后续原生或 SDK 错误继续优先传播。
 
 成功终态先物化并验证全部块，再发布工具与完成事件。同一版本的工具 JSON 只解析一次；
 完成事件、最终消息转换和状态读取复用这份结果。`messages()` 返回独立副本，

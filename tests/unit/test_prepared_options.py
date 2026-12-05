@@ -146,3 +146,103 @@ def test_none_effort_mapping_preserves_configuration_and_reports_requested_effor
         encode_request(profile, reasoning_effort="high")
     assert caught.value.draft["model"] == profile.model
     assert "x" in str(caught.value.draft)
+
+
+def test_explicit_reasoning_false_uses_none_mapping_with_shared_enable_path(profile_factory):
+    profile = profile_factory(
+        "openai_responses",
+        reasoning_enable=parameter(
+            "reasoning_enable", "high", protocol="openai_responses", path="$.reasoning.effort"
+        ),
+        reasoning_effort_mapping=config({"none": "none", "medium": "high", "high": "max"}),
+        extra_body=config({"reasoning": {"effort": "high", "summary": "auto"}}),
+    )
+    assert encode_request(profile)["extra_body"]["reasoning"]["effort"] == "high"
+    assert encode_request(profile, reasoning=False)["reasoning"] == {
+        "effort": "none",
+        "summary": "auto",
+    }
+    assert encode_request(profile, reasoning=True)["reasoning"]["effort"] == "high"
+    assert encode_request(profile, reasoning_effort="high")["reasoning"]["effort"] == "max"
+
+
+@pytest.mark.parametrize(
+    "enable_path,effort_path",
+    [
+        ("$.reasoning", "$.extra_body.reasoning.effort"),
+        ("$.extra_body.reasoning", "$.reasoning.effort"),
+    ],
+)
+def test_reasoning_false_preserves_siblings_across_sdk_overlay_paths(
+    profile_factory, enable_path, effort_path
+):
+    profile = profile_factory(
+        "openai_responses",
+        reasoning_enable=parameter(
+            "reasoning_enable", protocol="openai_responses", path=enable_path
+        ),
+        reasoning_effort=parameter(
+            "reasoning_effort", protocol="openai_responses", path=effort_path
+        ),
+        extra_body=config({"reasoning": {"effort": "high", "summary": "auto"}}),
+    )
+    request = encode_request(profile, reasoning=False)
+    assert request["extra_body"]["reasoning"] == {"effort": "none", "summary": "auto"}
+
+
+@pytest.mark.parametrize("overlay_tokens", [None, 3072])
+def test_overlay_parameter_defaults_preserve_native_values_and_generated_precedence(
+    profile_factory, overlay_tokens
+):
+    body = {"max_tokens": 4096}
+    if overlay_tokens is not None:
+        body["extra_body"] = {"max_tokens": overlay_tokens}
+    profile = profile_factory(
+        "anthropic",
+        max_tokens=parameter(
+            "max_tokens", 2048, protocol="anthropic", path="$.extra_body.max_tokens"
+        ),
+        extra_body=config(body),
+    )
+    request = encode_request(profile)
+    expected = overlay_tokens if overlay_tokens is not None else 4096
+    assert request["max_tokens"] == request["extra_body"]["max_tokens"] == expected
+    request = encode_request(profile, max_tokens=512)
+    assert request["max_tokens"] == request["extra_body"]["max_tokens"] == 512
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+@pytest.mark.parametrize("mapping", [None, {"none": None}, {"none": omit}])
+def test_explicit_reasoning_false_reports_unavailable_none_mapping(
+    profile_factory, protocol, mapping
+):
+    profile = profile_factory(
+        protocol,
+        max_tokens=parameter("max_tokens", 4096, protocol=protocol),
+        reasoning_enable=parameter(
+            "reasoning_enable", True, protocol=protocol, path="$.extra_body.vendor_enabled"
+        ),
+        reasoning_effort=parameter(
+            "reasoning_effort", protocol=protocol, supports=True, path="$.extra_body.vendor_effort"
+        ),
+        reasoning_effort_mapping=config(mapping),
+    )
+    with pytest.raises(SemanticLossError, match="disabling reasoning") as caught:
+        encode_request(
+            profile,
+            reasoning=False,
+            extra_body={"extra_body": {"vendor_enabled": True, "vendor_effort": "high"}}
+            if protocol == "anthropic"
+            else {"vendor_enabled": True, "vendor_effort": "high"},
+        )
+    assert caught.value.losses.items[0].origin_path == "$.reasoning"
+    assert caught.value.losses.items[0].origin_value is False
+    assert "vendor_enabled" not in caught.value.draft["extra_body"]
+    assert "vendor_effort" not in caught.value.draft["extra_body"]
+
+
+def test_chat_reasoning_false_disables_native_enable_with_unsupported_effort_route(profile_factory):
+    profile = profile_factory(extra_body=config({"reasoning_effort": "high", "temperature": 0.25}))
+    request = encode_request(profile, reasoning=False)
+    assert request["extra_body"] == {"temperature": 0.25}
+    assert request["reasoning_effort"] == "none"

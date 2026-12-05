@@ -349,6 +349,8 @@ OPERATIONS = [
     },
     {"type": "block_delta", "ref": ("text", 0, 0), "kind": "text", "field": "text", "value": None},
     {"type": "block_stop", "ref": ("text", 0, 0)},
+    {"type": "reason", "reason": "length", "incomplete_details": {"stop_reason": "max_tokens"}},
+    {"type": "finish", "reason": "length", "incomplete_details": {"finish_reason": "length"}},
 ]
 
 

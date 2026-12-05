@@ -21,9 +21,10 @@ class PreparedOptions:
         tokens: Resolved token limit, None, or omit.
         headers: Request headers after merging call and profile values.
         body: Native generation options after merging call and profile values.
-        effort: Mapped native reasoning effort, or None when inactive.
+        effort: Mapped native reasoning effort, or None when no value is generated.
         explicit_tokens: Whether the call supplied max_tokens explicitly.
         losses: Unsupported controls to report with the completed decoder draft.
+        reasoning: Explicit reasoning switch, or None to preserve native defaults.
 
     Frozen dataclass returned by BaseDecoder.validate_parameters. Treat its
     nested dictionaries as read-only when passing options between hooks.
@@ -35,6 +36,7 @@ class PreparedOptions:
     effort: str | None
     explicit_tokens: bool = False
     losses: tuple[SemanticLossItem, ...] = ()
+    reasoning: bool | None = None
 
 
 def merge_parameters(*layers: dict | Omit | None) -> dict:
@@ -132,6 +134,16 @@ def resolve_options(
                 effort = "none"
             else:
                 effort = mapped
+    native_effort = None if effort == "none" else effort
+    if reasoning is False and profile.parameter("reasoning_effort", "input") is not None:
+        mapping = profile.get("reasoning_effort_mapping")
+        mapped = mapping.get("none") if mapping is not None else None
+        if not isinstance(mapped, str) or not mapped:
+            losses.append(
+                SemanticLossItem(False, "$.reasoning", "model does not support disabling reasoning")
+            )
+        else:
+            native_effort = mapped
     if max_tokens is _MISSING:
         parameter = profile.parameter("max_tokens", "input")
         tokens = parameter.default_value if parameter is not None else omit
@@ -151,9 +163,10 @@ def resolve_options(
         tokens,
         deepcopy(headers),
         merge_parameters(body),
-        None if effort == "none" else effort,
+        native_effort,
         max_tokens is not _MISSING,
         tuple(losses),
+        reasoning,
     )
 
 
@@ -175,7 +188,11 @@ def validate_parameter_paths(
     """Reject request-parameter routes that would overwrite managed protocol fields."""
     for name, parameter in profile.request_parameters:
         path = parameter.path
-        if name in ("reasoning_enable", "reasoning_effort") and options.effort is None:
+        if (
+            name in ("reasoning_enable", "reasoning_effort")
+            and options.effort is None
+            and options.reasoning is not False
+        ):
             continue
         keys = path_keys(path)
         target = keys[1:] if keys[0] in containers else keys
@@ -195,30 +212,33 @@ def _apply_parameter(
     # The native Decoder declares whether an SDK body overlay aliases root fields.
     keys = path_keys(path)
     overlay_values = request.get(overlay) if overlay is not None else None
-    overlay_root = (
-        isinstance(overlay_values, dict) and keys[0] != overlay and keys[0] in overlay_values
-    )
-    if overlay_root and keys[0] not in request:
-        request[keys[0]] = overlay_values[keys[0]]
+    overlay_path = keys[0] == overlay and len(keys) > 1
+    root = keys[1] if overlay_path else keys[0]
+    aliased = overlay_path or (isinstance(overlay_values, dict) and root in overlay_values)
+    target = request
+    if overlay_path:
+        path = "$." + path[len(overlay) + 3 :]
+        if root not in request:
+            target = overlay_values if isinstance(overlay_values, dict) else {}
+    if isinstance(overlay_values, dict) and root in overlay_values:
+        target[root] = overlay_values[root]
     configured = parameter.default_value
     if generated is not _MISSING:
         if isinstance(generated, Omit):
-            delete_path(request, path)
+            delete_path(target, path)
         else:
-            set_path(request, path, _parameter_copy(generated))
-        if overlay_root:
-            if keys[0] in request:
-                overlay_values[keys[0]] = request[keys[0]]
-            else:
-                overlay_values.pop(keys[0], None)
-        return
-    current = path_value(request, path, _MISSING)
-    if current is not _MISSING:
+            set_path(target, path, _parameter_copy(generated))
+    else:
+        current = path_value(target, path, _MISSING)
         if isinstance(current, Omit):
-            delete_path(request, path)
-        return
-    if not isinstance(configured, Omit):
-        set_path(request, path, _parameter_copy(configured))
+            delete_path(target, path)
+        elif current is _MISSING and not isinstance(configured, Omit):
+            set_path(target, path, _parameter_copy(configured))
+    if aliased and target is not overlay_values:
+        if root in target:
+            set_path(request, f"$.{overlay}.{root}", target[root])
+        elif isinstance(overlay_values, dict):
+            overlay_values.pop(root, None)
 
 
 def request_parameters(
@@ -233,7 +253,8 @@ def request_parameters(
     """Build SDK keyword arguments from resolved controls and profile declarations.
 
     Start from owned body/header options in the protocol's declared containers.
-    Apply reasoning enablement, ordinary parameters and mapped effort in order.
+    Apply explicit reasoning disablement, enablement, ordinary parameters and
+    mapped effort in order. Unspecified reasoning preserves native defaults.
     Explicit generated controls override supplied values; existing native values
     override defaults. Honor omit markers and any protocol-declared body overlay.
     Model, messages and tools are inserted later by assemble_request.
@@ -245,8 +266,24 @@ def request_parameters(
     if headers_field is not None and options.headers:
         set_path(request, headers_field, deepcopy(options.headers))
     enable = profile.parameter("reasoning_enable", "input")
+    effort = profile.parameter("reasoning_effort", "input")
+    if options.reasoning is False:
+        # A mapped effort inside the enable value disables that value without
+        # deleting unrelated native siblings, such as a reasoning summary mode.
+        if enable is not None:
+            enable_keys = path_keys(enable.path)
+            effort_keys = path_keys(effort.path) if effort is not None else ()
+            if enable_keys[0] == overlay:
+                enable_keys = enable_keys[1:]
+            if effort_keys and effort_keys[0] == overlay:
+                effort_keys = effort_keys[1:]
+            if options.effort is None or effort_keys[: len(enable_keys)] != enable_keys:
+                _apply_parameter(request, enable, generated=omit, overlay=overlay)
+        if effort is not None and options.effort is None:
+            _apply_parameter(request, effort, generated=omit, overlay=overlay)
     if (
-        options.effort is not None
+        options.reasoning is not False
+        and options.effort is not None
         and enable is not None
         and not isinstance(enable.default_value, Omit)
     ):
@@ -256,7 +293,6 @@ def request_parameters(
             continue
         generated = options.tokens if name == "max_tokens" and options.explicit_tokens else _MISSING
         _apply_parameter(request, parameter, generated=generated, overlay=overlay)
-    effort = profile.parameter("reasoning_effort", "input")
     if options.effort is not None and effort is not None:
         _apply_parameter(request, effort, generated=options.effort, overlay=overlay)
     return request

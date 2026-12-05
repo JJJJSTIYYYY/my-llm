@@ -102,16 +102,18 @@ Encoder / Decoder 的完整调用流程仍集中在所属类中。初始化文�
 
 请求：generate 完整输入字典 + ResolvedProfile
       → MyCodec._bind_input（已绑定时直接使用，否则唯一识别）
-      → await MyCodec._prepare
+      → MyCodec._prepare
       → 输入 Encoder.request → 输入验证 → 消息与工具中间态
-      → await BaseCodec.prepare → 上游 Decoder.prepare
-          → validate_parameters（每次一次）
-          → request → 当前批工具关联验证 → 消息翻译
+      → BaseCodec.prepare → 上游 Decoder.prepare
+          → validate_parameters → 当前批工具关联验证 → 消息及工具翻译
+          → 返回同一次生成使用的请求组装函数
+      → await 请求组装函数(messages_suffix)
           → 启用缓存时：按批次哈希暂存并只读借用完整已翻译历史
+          → 单独修复、翻译本轮请求后缀
           → 参数路径及默认值 → assemble_request
           → native_request → Schema 过滤、能力及原生结构验证
           → {client, request, local}
-      → BaseCodec.prepare 发布消息翻译缓存，再等待语义损失 adaptor / 请求 hook
+      → 发布消息翻译缓存，再等待语义损失 adaptor / 请求 hook
       → MyLLM 延迟创建本次客户端 → Transport.upstream → SDK(**request)
 
 返回：SDK 事件 → 上游 Encoder → 本次 StreamState
@@ -122,6 +124,9 @@ Encoder / Decoder 的完整调用流程仍集中在所属类中。初始化文�
 Model 未设置协议时继承 Provider。`stdio_protocol` 选择业务输入输出。
 未设置 stdio_protocol 时，仅整批输入唯一匹配才绑定；零匹配和多匹配报 MessageValidationError。
 输入绑定及 Decoder 的同步准备阶段没有 await；BaseCodec 随后可等待异步请求损失 hook。
+固定输入只翻译一次；普通生成和 JSON 的各次尝试使用同一个组装流程。固定输入产生的损失
+随每轮完整请求一并报告，目标位置按本轮历史计算，外部 hook 只处理已经生成的 draft。
+管线不根据 hook 的存在选择翻译规则或重新构造被丢弃的内容；补偿行为由 hook 自己负责。
 完整准备结束后修改调用方历史、body、headers 不会改变待消费请求。
 同协议和跨协议均经过 Encoder / Decoder；收集式调用消费同一个 MessageStream。
 
@@ -296,7 +301,8 @@ JSON 消息组装始终保留全部内容，将完整消息交给目标 Decoder 
 [API 使用指南](../reference/api.md#await-myllmgenerate_json---assistantmessage--dict--list)。
 
 `generate_json(max_retries=0)` 的 JSON 重试预算与 Profile 的 SDK 连接重试配置独立。
-允许重试时先保存输入快照；每次尝试均经过输入绑定、修复、缓存和请求 hook，
+允许重试时先保存输入快照，只进行一次输入绑定、关联修复及固定消息／工具翻译。
+各次尝试重新翻译后缀、组装并验证独立请求，再执行语义损失策略；
 失败轮助手消息保留在 request-only 后缀，通过合成调用对应的 `ToolMessage` 回填累计失败原因；
 业务调用缺失的结果由后缀的公共历史修复流程补齐，`generate_json` 不另行兜底。
 没有可关联合成调用时使用系统反馈。缓存对相同原始批次去重，重试消息不会进入缓存。

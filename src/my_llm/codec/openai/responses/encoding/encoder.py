@@ -255,8 +255,9 @@ class ResponsesEncoder(BaseEncoder):
 
         Extract supported content, metadata and usage; represent block identity
         and protocol completion explicitly for StreamState. Provider failures
-        propagate as stream errors. Tool-argument assembly and public tool-event
-        delivery belong to StreamState rather than this protocol parser.
+        propagate as stream errors. Tool item completion registers identity and
+        position; the final response snapshot parses complete arguments once.
+        Public tool-event delivery belongs to StreamState after successful EOF.
         """
         result = []
         chunk_offset = parameters.get("chunk_offset", 0)
@@ -270,11 +271,14 @@ class ResponsesEncoder(BaseEncoder):
                     else ResponseFailedError
                 )
                 response = event.get("response", {})
+                details = (
+                    response.get("incomplete_details")
+                    if kind == constants.RESPONSE_INCOMPLETE
+                    else response.get("error") or event.get("error", event)
+                )
                 raise error(
                     "provider generation failed",
-                    details=response.get(
-                        "incomplete_details", response.get("error", event.get("error", event))
-                    ),
+                    details=capture(details),
                 )
             kind = event.get("type", "")
             index = event.get("output_index", 0)
@@ -307,14 +311,13 @@ class ResponsesEncoder(BaseEncoder):
                 kind == constants.OUTPUT_ITEM_DONE
                 and event.get("item", {}).get("type") == "function_call"
             ):
-                message = self._messages([event["item"]], profile)[0]
-                block = message["content"][0]
-                ops.append(
-                    {
-                        "type": "block_set",
-                        "ref": BlockRef("tool_use", index),
-                        "block": block,
-                    }
+                item = event["item"]
+                ops.extend(
+                    tool_operations(
+                        BlockRef("tool_use", index),
+                        call_id=item.get("call_id"),
+                        name=item.get("name"),
+                    )
                 )
             elif kind in constants.CONTENT_PART_ADDED_DONE_EVENTS:
                 part = event.get("part", {})

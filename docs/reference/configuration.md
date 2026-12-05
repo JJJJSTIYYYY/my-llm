@@ -309,6 +309,13 @@ max_tokens 声明的 default_value=omit 时不制造 token 参数；Anthropic �
 reasoning_enable=omit 只关闭该自动路由，仍可独立使用 reasoning_effort；
 reasoning_enable.supports=False 才表示模型不支持 reasoning，请求开启思考时同样记录语义损失。
 开启 reasoning 时才应用 reasoning_enable；支持强度时，映射结果写入 reasoning_effort 的路径，覆盖该参数的默认值。
+未传入 reasoning（None）且 reasoning_effort="none" 时，保留 extra_body 中的原生默认推理配置。
+显式 reasoning=False 则清除已声明路径上的开启配置；若支持 reasoning_effort 路由，
+把 reasoning_effort_mapping["none"] 写入该路径，覆盖 Profile 和调用的原生值。
+Chat 的 reasoning_enable 使用原生 reasoning_effort 路径时，即使未启用强度路由，
+关闭也明确发送 reasoning_effort="none"；自定义开启路径只按其声明清除，不猜测原生禁用值。
+关闭映射与开启配置共用同一对象时保留其余字段，例如 Responses 的 reasoning.summary。
+不可用的 none 映射按语义损失策略处理；reasoning=False 与非 none 的强度冲突。
 各协议默认值由 Codec 声明：Chat 使用 medium，Responses 使用 effort=medium、summary=detailed；
 Anthropic 使用 enabled 与 budget_tokens=1024。
 Anthropic 的预算必须小于 max_tokens。模型支持的强度由具体协议和配置决定。

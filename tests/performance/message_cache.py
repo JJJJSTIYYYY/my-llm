@@ -60,7 +60,7 @@ async def prepare(llm, batch, *, cached, key):
         client=llm._client_parameters,
         enable_message_cache=cached,
         message_cache_key=key,
-    )
+    )()
 
 
 async def measure(operation):

@@ -197,10 +197,40 @@ class ChatCompletionsDecoder(BaseDecoder):
     body_overlay = constants.BODY_CONTAINER
     omit_empty_body = True
 
+    def _unsupported_parameters(self, request: dict, profile: ResolvedProfile):
+        """Keep native boolean enablement values sharing Chat's effort field.
+
+        The configured enable default and native none value implement the
+        supported switch even when independent effort selection is unsupported.
+        """
+        enable = profile.parameter("reasoning_enable", "input")
+        for name, path, value in super()._unsupported_parameters(request, profile):
+            if (
+                name == "reasoning_effort"
+                and enable is not None
+                and enable.path in constants.REASONING_EFFORT_PATHS
+                and path in constants.REASONING_EFFORT_PATHS
+                and value in ("none", enable.default_value)
+            ):
+                continue
+            yield name, path, value
+
     def _request_parameters(
         self, request: dict, profile: ResolvedProfile, options: PreparedOptions
     ) -> dict:
-        """Add requested Chat streaming-usage options to prepared parameters."""
+        """Apply native reasoning disabling and requested Chat streaming-usage options."""
+        enable = profile.parameter("reasoning_enable", "input")
+        if (
+            options.reasoning is False
+            and options.effort is None
+            and profile.parameter("reasoning_effort", "input") is None
+            and enable is not None
+            and enable.path in constants.REASONING_EFFORT_PATHS
+        ):
+            request["reasoning_effort"] = "none"
+            body = request.get(constants.BODY_CONTAINER, {})
+            if "reasoning_effort" in body:
+                body["reasoning_effort"] = "none"
         if profile.get("usage_mode", "none") == "stream_options":
             request["stream_options"] = {"include_usage": True}
             body = request.get("extra_body", {})

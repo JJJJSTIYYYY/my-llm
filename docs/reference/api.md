@@ -249,7 +249,7 @@ async def structured(llm, messages, schema):
 | `tools` | `omit` | 同协议工具声明；`None` / `omit` 不发送，`[]` 发送空列表 |
 | `api_key` | `None` | 本次调用的非空认证字符串，按 Profile 的 api_key 路径路由；None 继承，omit 省略本次连接的对应参数，不修改配置 |
 | `max_tokens` | 继承配置 | 正整数输出上限；显式 `None` 保留为空值，`omit` 删除本次请求的目标参数；目标 API 仍可要求有效数值 |
-| `reasoning` | `None` | `True` 且 effort 为 `none` 时使用 `medium`；`False` 与非 `none` effort 冲突 |
+| `reasoning` | `None` | `True` 且 effort 为 `none` 时使用 `medium`；`None` 保留原生默认；`False` 清除开启配置并应用受支持的 none 映射，与非 `none` effort 冲突；[配置语义](configuration.md) |
 | `reasoning_effort` | `"none"` | `none` / `low` / `medium` / `high` / `xhigh` / `max`，受模型支持状态和配置映射约束 |
 | `extra_headers` | `None` | 请求头字典，按键覆盖配置默认值；字典中的 `omit` 删除对应键 |
 | `extra_body` | `None` | 协议原生生成参数字典，按键覆盖配置默认值；不能覆盖模型、消息、工具等受管理字段 |
@@ -743,13 +743,22 @@ def translate_saved_stream(native_chunks):
 | `MessageValidationError` | `ConfigurationError` | 输入格式、协议推断或工具调用与结果关联错误 |
 | `StreamError` | `MyLLMError` | 流式或非流式响应失败 |
 | `IncompleteStreamError` | `StreamError` | 响应未完整结束 |
-| `ResponseFailedError` | `StreamError` | Responses 返回 failed / error 事件 |
-| `ResponseIncompleteError` | `IncompleteStreamError` | Responses 返回 incomplete 状态 |
+| `ResponseFailedError` | `StreamError` | 供应商返回 failed / error 事件 |
+| `ResponseIncompleteError` | `IncompleteStreamError` | Responses 返回 incomplete 状态，或 Chat / Anthropic 在带工具调用的响应中报告截断或过滤终止 |
 
 `StreamError(message, *, details=None, partial_message=None)` 及其子类提供：
 
 - `details`：可用时为原生错误或状态信息。
 - `partial_message`：可用时为与 stdio 协议一致的部分消息或 items，不能作为成功结果使用。
+
+Responses 的不完整工具 item 不解析参数，继续等待响应终止原因；例如输出预算不足时，
+`ResponseIncompleteError.details["reason"] == "max_output_tokens"`。
+Chat 的 `length` / `content_filter`，以及 Anthropic 的 `max_tokens` /
+`model_context_window_exceeded` / `refusal`，在响应带有工具调用时也抛出该异常，
+`details` 分别保留原生 `finish_reason` 字段，或 Anthropic 的 `stop_reason` / `stop_sequence`。
+这些未完成调用不会发布为可执行工具，错误中的部分消息排除全部工具调用。
+Chat / Anthropic 的纯文本终止仍保留停止原因，可继续转换为部分内容。
+供应商终止异常不触发 `generate_json()` 的 JSON 重试；正常完成但工具参数非法时，仍走原有参数校验和 JSON 重试路径。
 
 `SemanticLossHookException` 保留触发 hook 的 `.draft`、`.losses`、`.context`，并通过 `__cause__`
 关联原异常。应用 hook 抛出的所有异常均包装，包括在异步 hook 内收到的取消；

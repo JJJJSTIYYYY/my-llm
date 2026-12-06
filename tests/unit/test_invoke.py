@@ -60,7 +60,7 @@ async def test_unstarted_and_early_closed_streams_release_resources(monkeypatch)
         model=ModelProfile(model=Attribute(default_value="demo")),
     )
     stream = await llm.generate(messages=[{"role": "user", "content": "x"}], stream=True)
-    await stream.aclose()
+    stream.close()
     assert captured == []
     stream = await llm.generate(messages=[{"role": "user", "content": "x"}], stream=True)
     async with stream:
@@ -69,7 +69,7 @@ async def test_unstarted_and_early_closed_streams_release_resources(monkeypatch)
                 break
     assert client.closed and client.upstream.closed
     assert client.closed
-    await stream.aclose()
+    stream.close()
     with pytest.raises(StopAsyncIteration):
         await anext(stream)
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from asyncio import CancelledError
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from contextlib import AsyncExitStack, aclosing
+from contextlib import AsyncExitStack
 from copy import deepcopy
 from dataclasses import dataclass, fields, replace
 from typing import Any
@@ -146,9 +146,9 @@ class MyLLM:
         UnsupportedProviderError: The upstream protocol cannot be used.
         ModuleNotFoundError: The upstream protocol's optional SDK is not installed.
 
-    Each call owns its SDK client and response; close response streams explicitly.
+    Each call owns its SDK client and response; use async with to release response streams.
     Use an instance within one event loop. Concurrent generation calls are supported with message
-    caching disabled. With caching enabled, finish or close each stream before the
+    caching disabled. With caching enabled, wait for stream cleanup before the
     next call; use separate instances for concurrent conversations. Create a new
     instance to change its configuration. Applications own instance reuse and
     session isolation; clear_cache() starts a new translated history.
@@ -205,7 +205,7 @@ class MyLLM:
     def clear_cache(self) -> None:
         """Clear this instance's translated history and last-input deduplication.
 
-        Finish or close active streams before clearing. Applications own session
+        Wait for active streams to finish cleanup before clearing. Applications own session
         isolation and decide when a reused instance starts a new conversation.
         """
         self._codec._expire_message_cache(self._message_cache_key)
@@ -321,6 +321,8 @@ class MyLLM:
                 With message caching enabled, supply only the new message batch.
                 Repeating the last batch retries it without appending it again.
             stream: If True, return a MessageStream to consume with ``async with``.
+                Its synchronous close() stops further events; resource cleanup
+                follows iteration or context exit.
             tools: Tool declarations in the same protocol. None or omit leaves them
                 out; an empty list sends an empty tool list. Tools are not executed.
                 Middleware I/O accepts FunctionTool models.
@@ -464,7 +466,7 @@ class MyLLM:
         if prepared["local"]["stream"]:
             return result
         # Collected and streaming results share one execution and cleanup path.
-        async with aclosing(result):
+        async with result:
             async for _ in result:
                 pass
         return result.result

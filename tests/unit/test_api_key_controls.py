@@ -77,7 +77,7 @@ async def test_unconsumed_override_stream_creates_no_client(clients):
     stream = await llm.generate(
         messages=[{"role": "user", "content": "hi"}], api_key="call-key", stream=True
     )
-    await stream.aclose()
+    stream.close()
     assert not clients
 
 

@@ -185,7 +185,7 @@ async def test_native_items_survive_interruption_and_actual_http_replay(multiple
         assert sdk.bodies[0].closed and sdk.http_clients[0].is_closed
         assert (llm.get_last_usage() is not None) == (mode == "complete")
         saved = result
-        await stream.aclose()
+        stream.close()
         if mode != "incomplete":
             assert stream.result is saved
 

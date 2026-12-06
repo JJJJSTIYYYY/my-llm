@@ -39,7 +39,7 @@ async def test_unconsumed_stream_retry_does_not_duplicate_cached_input(upstream)
             provider=provider, model=model, stdio_protocol="openai_chat", enable_message_cache=True
         )
         abandoned = await llm.generate(messages=messages, stream=True)
-        await abandoned.aclose()
+        abandoned.close()
         assert not sdk.requests
         await llm.generate(messages=deepcopy(messages))
         await llm.generate(messages=deepcopy(messages))
@@ -72,7 +72,9 @@ async def test_stream_retry_after_failure_cancel_or_early_close_keeps_one_batch(
     stream = await llm.generate(messages=batch, stream=True)
     if exit_mode == "early":
         await anext(stream)
-        await stream.aclose()
+        stream.close()
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
     else:
         with pytest.raises(type(failure)):
             await consume(stream)
@@ -233,7 +235,7 @@ async def test_retried_system_only_batch_retains_one_instruction_and_cached_user
         )
         await llm.generate(messages=[{"role": "user", "content": "first-input"}])
         abandoned = await llm.generate(messages=batch, stream=True)
-        await abandoned.aclose()
+        abandoned.close()
         await llm.generate(messages=deepcopy(batch))
         await llm.generate(messages=deepcopy(batch))
         initial, *retries = [json.loads(request.content) for request in sdk.requests]

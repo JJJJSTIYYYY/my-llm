@@ -316,7 +316,7 @@ async def test_early_close_preserves_output_representation(monkeypatch, protocol
             pytest.fail("stream did not produce text")
     saved = stream.result
     assert_answer(saved, stdio, objects=objects, text="partial answer")
-    await stream.aclose()
+    stream.close()
     assert stream.result is saved
     assert llm.get_last_usage() is None
     assert clients[0].closed and clients[0].upstream.closed

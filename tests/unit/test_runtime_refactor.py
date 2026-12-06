@@ -221,7 +221,9 @@ async def test_early_close_clears_last_completed_usage(monkeypatch, close_after)
         async for event in second:
             if event["choices"][0]["finish_reason"] is not None:
                 break
-    await second.aclose()
+    second.close()
+    with pytest.raises(StopAsyncIteration):
+        await anext(second)
     assert second.result["content"] == "ok"
     assert llm.get_last_usage() is None
 

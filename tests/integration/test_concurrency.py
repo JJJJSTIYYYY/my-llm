@@ -70,6 +70,7 @@ class ControlledBody(httpx.AsyncByteStream):
         self.index = index
         self.closed = False
         self.resume = asyncio.Event()
+        self.waiting = asyncio.Event()
 
     async def __aiter__(self):
         frames = response_frames(self.protocol, self.index)
@@ -82,6 +83,7 @@ class ControlledBody(httpx.AsyncByteStream):
             if offset == 0 or self.harness.every_frame:
                 await self.harness.barrier.wait()
             if text_seen and self.harness.paused:
+                self.waiting.set()
                 await self.resume.wait()
                 if self.index == self.harness.failure_index:
                     raise RuntimeError("injected stream failure")
@@ -435,7 +437,10 @@ async def test_request_can_be_closed_from_another_task_without_closing_other_cli
             group.create_task(read_text(stream))
     # The tasks that read the SDK streams have exited. Their owner now
     # closes one response from a different task and continues the other.
-    await streams[0].aclose()
+    streams[0].close()
+    assert not transport.bodies[0].closed
+    with pytest.raises(StopAsyncIteration):
+        await anext(streams[0])
     assert transport.bodies[0].closed and not transport.bodies[1].closed
     assert [client.is_closed for client in transport.clients] == [True, False]
     transport.bodies[1].resume.set()
@@ -445,3 +450,47 @@ async def test_request_can_be_closed_from_another_task_without_closing_other_cli
     assert_reply(streams[1].result, "openai_chat", 1)
     transport.assert_responses_closed(2)
     assert transport.clients[0].is_closed
+
+
+@pytest.mark.parametrize("protocol", PROTOCOLS)
+async def test_external_close_suppresses_sdk_events_and_keeps_consumer_and_other_request_alive(
+    monkeypatch, protocol
+):
+    transport = ConcurrentTransport(monkeypatch, 2, paused=True, every_frame=False)
+    llm = make_llm(protocol, "openai_chat")
+    streams = [
+        await llm.generate(messages=[{"role": "user", "content": f"request-{index}"}], stream=True)
+        for index in range(2)
+    ]
+    started = [asyncio.Event(), asyncio.Event()]
+    received = [[], []]
+
+    async def consume(index):
+        async with streams[index]:
+            async for event in streams[index]:
+                received[index].append(event)
+                if any(choice["delta"].get("content") for choice in event.get("choices", [])):
+                    started[index].set()
+        return "consumer continued"
+
+    async with asyncio.timeout(15), asyncio.TaskGroup() as group:
+        consumers = [group.create_task(consume(index)) for index in range(2)]
+        for event in started:
+            await event.wait()
+        for body in transport.bodies.values():
+            await body.waiting.wait()
+        count = len(received[0])
+        streams[0].close()
+        assert not consumers[0].done() and not transport.bodies[0].closed
+        transport.bodies[0].resume.set()
+        assert await consumers[0] == "consumer continued"
+        assert len(received[0]) == count
+        assert streams[0].result == {"role": "assistant", "content": "reply-0"}
+        assert transport.bodies[0].closed and not transport.bodies[1].closed
+        assert [client.is_closed for client in transport.clients] == [True, False]
+        assert not consumers[1].done()
+        transport.bodies[1].resume.set()
+        assert await consumers[1] == "consumer continued"
+    assert_reply(streams[1].result, "openai_chat", 1)
+    transport.assert_responses_closed(2)
+    transport.assert_clients_closed(2)

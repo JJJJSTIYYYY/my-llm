@@ -6,7 +6,7 @@ import pytest
 
 from my_llm import Attribute, Config, ModelProfile, MyLLM, ProviderProfile
 from tests.helpers.protocols import chat_event
-from tests.helpers.transport import FakeClient
+from tests.helpers.transport import FakeClient, FakeStream
 
 
 @pytest.fixture
@@ -118,9 +118,12 @@ async def test_stream_owns_and_closes_request_client(sdk_factory, monkeypatch, e
             pass
         assert stream.result["content"] == "ok"
     else:
-        await stream.aclose()
+        stream.close()
+        assert stream.result is None and not client.closed
+        with pytest.raises(StopAsyncIteration):
+            await anext(stream)
         assert stream.result["content"] == "ok"
-    await stream.aclose()
+    stream.close()
     assert client.close_count == 1 and client.upstream.closed
 
 
@@ -130,5 +133,41 @@ async def test_unstarted_stream_does_not_create_client(sdk_factory):
         provider=ProviderProfile(protocol=Config(default_value="openai_chat")),
         model=ModelProfile(model=Attribute(default_value="demo")),
     ).generate(messages=[{"role": "user", "content": "hi"}], stream=True)
-    await stream.aclose()
+    stream.close()
+    stream.close()
+    with pytest.raises(StopAsyncIteration):
+        await anext(stream)
+    assert stream.result is None
     assert sdk_factory == []
+
+
+@pytest.mark.parametrize("caller", ["consumer", "other_task"])
+async def test_close_in_body_stops_iteration_without_reading_ahead(
+    sdk_factory, monkeypatch, caller
+):
+    reads = 0
+    original_next = FakeStream.__anext__
+
+    async def next_event(self):
+        nonlocal reads
+        reads += 1
+        return await original_next(self)
+
+    monkeypatch.setattr(FakeStream, "__anext__", next_event)
+    stream = await make_llm().generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+
+    async def close_from_other_task():
+        stream.close()
+
+    async with stream:
+        async for event in stream:
+            if any(choice["delta"].get("content") for choice in event.get("choices", [])):
+                assert reads == 1
+                if caller == "consumer":
+                    assert stream.close() is None
+                else:
+                    await asyncio.create_task(close_from_other_task())
+                assert not sdk_factory[0].closed and stream.result is None
+    assert reads == 1
+    assert stream.result == {"role": "assistant", "content": "ok"}
+    assert sdk_factory[0].close_count == 1

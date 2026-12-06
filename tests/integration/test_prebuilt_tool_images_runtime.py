@@ -105,7 +105,7 @@ async def test_unconsumed_stream_retry_does_not_duplicate_cached_images(target):
         )
         pending = await llm.generate(messages=responses_history(), stream=True)
         assert not sdk.requests
-        await pending.aclose()
+        pending.close()
         await consume(await llm.generate(messages=responses_history(), stream=True))
         request = json.loads(sdk.requests[-1].content)
         assert str(request_history(request)).count("aW1hZ2U=") == 1

@@ -21,9 +21,9 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         result: The completed or partial native message, or Responses output items.
             SDK message input selects SDK objects; dictionary-only input selects dictionaries.
             Middleware I/O returns AssistantMessage. Stream events keep their format.
-            None until successful exhaustion, early close or cancellation after
-            iteration starts. Early close and cancellation preserve accumulated
-            content and omit all tool calls.
+            None until successful exhaustion or cleanup after early close or cancellation.
+            Calling close alone does not publish a result. Early close and cancellation
+            preserve accumulated content and omit all tool calls.
             Save this result as conversation history.
             A successfully completed middleware result carries request-owned usage;
             early-close/cancellation results have usage=None. Native results keep
@@ -37,6 +37,8 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         self._iterator = iterator
         self._state = state
         self._closed = False
+        self._iterating = False
+        self._cleanup_started = False
 
     @property
     def result(self) -> Any:
@@ -45,8 +47,8 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         Successful exhaustion publishes the complete result after resource cleanup.
         The result includes any changes made by the output semantic-loss hook and
         uses the selected output protocol and representation. After early close or
-        cancellation, it contains accumulated content with all tool calls omitted,
-        including calls already emitted as events. It is None during iteration,
+        cancellation cleanup, it contains accumulated content with all tool calls
+        omitted, including calls already emitted as events. It is None during iteration,
         after closing an unstarted stream, or after other iteration failures.
         Cancellation propagates after saving the partial result. Output conversion
         or hook errors replace cancellation or the consumer's active exception and
@@ -64,32 +66,52 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         """Yield the next event; close on exhaustion, errors or cancellation.
 
         Cancellation saves the same partial result as early close before propagating.
-        A partial-result conversion or hook error replaces the cancellation.
+        A partial-result conversion or hook error replaces the cancellation. Check
+        the close flag before and after reading so no event is returned after close.
+        A pending read may finish before cleanup runs; close does not interrupt it.
         """
-        if self._closed:
-            raise StopAsyncIteration
+        if self._iterating:
+            raise RuntimeError("MessageStream is already being consumed")
+        self._iterating = True
         try:
-            return await anext(self._iterator)
+            if not self._closed:
+                event = await anext(self._iterator)
+                if not self._closed:
+                    return event
+            raise StopAsyncIteration
         # Exhaustion and cancellation must release resources as well as errors.
         except BaseException:
-            await self.aclose()
+            self.close()
+            await self._finish()
             raise
+        finally:
+            self._iterating = False
 
-    async def aclose(self) -> None:
-        """Close the response and its SDK client once.
+    def close(self) -> None:
+        """Request that iteration stop, without waiting for resource cleanup.
 
-        Safe before iteration and on repeated calls. After iteration starts, closing
-        early saves accumulated content in result and drops all tool calls, including
-        calls already emitted as events. Closing after successful exhaustion keeps
-        the completed result, its tool calls and usage.
+        Set a flag synchronously and return None. Safe before iteration, on repeated
+        calls, in the consumer body and from another task on the same event loop.
+        No subsequent iteration returns an event, including a read already in flight.
+        Events already returned remain with the consumer; its body keeps running.
 
-        Partial-result conversion and semantic-loss handling run after resource cleanup;
-        their errors propagate and leave result None, replacing any active consumer
-        exception. Closing an unstarted stream leaves result None. A reusable MyLLM
-        instance remains available for other calls.
+        This method does not interrupt network I/O, close the response or SDK client,
+        or publish result. Cleanup runs when iteration next checks the flag or the
+        asynchronous context exits. Use async with when stopping consumption early.
+        Pending I/O can delay cleanup. Cleanup and result-conversion errors propagate
+        from iteration or context exit, rather than from this method.
+
+        After cleanup, early-close results contain accumulated content and omit all
+        tool calls. Closing after successful exhaustion preserves the completed
+        result, tool calls and usage. An unstarted stream creates no SDK client and
+        keeps result None. The MyLLM instance remains available for other calls.
         """
-        if not self._closed:
-            self._closed = True
+        self._closed = True
+
+    async def _finish(self) -> None:
+        """Close the idle generator once and publish its partial result if started."""
+        if not self._cleanup_started:
+            self._cleanup_started = True
             await self._iterator.aclose()
 
     async def __aenter__(self) -> MessageStream:
@@ -102,5 +124,8 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         Exit follows the early-close path even if the consumer body raises or is
         cancelled. A partial-result conversion or hook error replaces that active
         consumer exception; otherwise the original exception continues propagating.
+        If another task is reading, it performs cleanup when the pending read ends.
         """
-        await self.aclose()
+        self.close()
+        if not self._iterating:
+            await self._finish()

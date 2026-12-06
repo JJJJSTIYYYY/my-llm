@@ -480,7 +480,7 @@ async def test_decoder_repairs_history_and_retains_generation_validation():
     stream = await llm.generate(
         messages=[AssistantMessage("assistant", [ToolCall("a", "f")])], stream=True
     )
-    await stream.aclose()
+    stream.close()
     with pytest.raises(MessageValidationError, match="no usable history"):
         await llm.generate(
             messages=[ToolMessage("tool", [TextContent("x")], call_id="a")], stream=True

@@ -31,10 +31,14 @@ def paused_upstream(monkeypatch):
     class PausedStream(FakeStream):
         delivered = False
 
+        def __init__(self, events, *, failure=None):
+            super().__init__(events, failure=failure)
+            self.resume = asyncio.Event()
+
         async def __anext__(self):
             if self.delivered:
                 waiting.set()
-                await asyncio.Future()
+                await self.resume.wait()
             self.delivered = True
             return await super().__anext__()
 
@@ -72,7 +76,7 @@ async def test_early_close_discards_unconfirmed_calls_without_parsing_them(monke
                 break
     assert stream.result == {"role": "assistant", "content": "partial"}
     stream.result["content"] = "edited"
-    await stream.aclose()
+    stream.close()
     assert stream.result["content"] == "edited"
     assert client.close_count == 1 and client.upstream.closed
 
@@ -118,15 +122,19 @@ async def test_partial_result_applies_output_policy_after_cleanup(monkeypatch, p
         if event.get("delta", {}).get("text"):
             break
     assert stream.result is None
+    stream.close()
+    assert stream.result is None and not client.closed
     if policy in ("raise", "hook_error"):
         error = SemanticLossError if policy == "raise" else SemanticLossHookException
         with pytest.raises(error) as caught:
-            await stream.aclose()
+            async with stream:
+                pass
         if policy == "hook_error":
             assert isinstance(caught.value.__cause__, LookupError)
         assert stream.result is None
     else:
-        await stream.aclose()
+        async with stream:
+            pass
         if objects:
             assert isinstance(stream.result, Message)
             text = [block.text for block in stream.result.content]
@@ -135,7 +143,7 @@ async def test_partial_result_applies_output_policy_after_cleanup(monkeypatch, p
         assert text == (["partial", "repaired"] if policy == "hook" else ["partial"])
         if policy == "hook" and not objects:
             assert stream.result is observed[0]
-    await stream.aclose()
+    stream.close()
     assert len(observed) == int(policy in ("hook", "hook_error"))
     assert client.close_count == 1 and client.upstream.closed
     assert llm.get_last_usage() is None
@@ -168,7 +176,7 @@ async def test_close_during_final_tool_events_calls_result_hook_once(monkeypatch
     assert len(observed) == 1
     assert stream.result is observed[0]
     assert stream.result["content"][-1] == {"type": "text", "text": "repaired"}
-    await stream.aclose()
+    stream.close()
     assert len(observed) == 1
 
 
@@ -227,20 +235,138 @@ async def test_cancellation_saves_partial_result_and_discards_tools(
     assert "".join(part.text for part in content if isinstance(part, TextContent)) == "partial"
     assert not any(isinstance(part, ToolCall) for part in content)
     saved = stream.result
-    await stream.aclose()
+    stream.close()
     assert stream.result is saved
     assert llm.get_last_usage() is None
     assert client.close_count == 1 and client.upstream.closed
 
 
+@pytest.mark.parametrize("stdio", [*PROTOCOLS, "middleware"])
+async def test_external_close_suppresses_in_flight_events_without_cancelling_consumer(
+    monkeypatch, paused_upstream, stdio
+):
+    client = FakeClient(
+        [
+            chat_event(
+                content="partial",
+                calls=[
+                    {
+                        "index": 0,
+                        "id": "pending",
+                        "type": "function",
+                        "function": {"name": "weather", "arguments": '{"city":'},
+                    }
+                ],
+            ),
+            chat_event(content="after close"),
+        ]
+    )
+    monkeypatch.setattr("my_llm.codec.openai.chat.transport.AsyncOpenAI", lambda **_: client)
+    llm = make_llm("openai_chat", stdio)
+    history = (
+        [UserMessage("user", [TextContent("hi")])]
+        if stdio == "middleware"
+        else [{"role": "user", "content": "hi"}]
+    )
+    stream = await llm.generate(messages=history, stream=True)
+    received = []
+
+    async def consume():
+        async with stream:
+            async for event in stream:
+                received.append(event)
+        assert client.closed and client.upstream.closed
+        return "consumer continued"
+
+    task = asyncio.create_task(consume())
+    async with asyncio.timeout(5):
+        await paused_upstream.wait()
+        count = len(received)
+        stream.close()
+        stream.close()
+        assert not task.done() and not client.closed and stream.result is None
+        client.upstream.resume.set()
+        assert await task == "consumer continued"
+    assert len(received) == count
+    content = assistant_content(stream.result, stdio)
+    assert (
+        "".join(part.text for part in content if isinstance(part, TextContent))
+        == "partialafter close"
+    )
+    assert not any(isinstance(part, ToolCall) for part in content)
+    assert not task.cancelled()
+    stream.close()
+    assert client.close_count == 1
+
+
+async def test_repeated_close_during_cleanup_does_not_restart_it(monkeypatch, paused_upstream):
+    cleanup_started = asyncio.Event()
+    cleanup_release = asyncio.Event()
+    original_close = FakeStream.close
+
+    async def close(self):
+        cleanup_started.set()
+        await cleanup_release.wait()
+        await original_close(self)
+
+    monkeypatch.setattr(FakeStream, "close", close)
+    client = FakeClient([chat_event(content="partial"), chat_event(content="after close")])
+    monkeypatch.setattr("my_llm.codec.openai.chat.transport.AsyncOpenAI", lambda **_: client)
+    stream = await make_llm("openai_chat", "openai_chat").generate(
+        messages=[{"role": "user", "content": "hi"}], stream=True
+    )
+
+    async def consume():
+        async with stream:
+            async for _ in stream:
+                pass
+
+    consumer = asyncio.create_task(consume())
+    async with asyncio.timeout(5):
+        await paused_upstream.wait()
+        stream.close()
+        client.upstream.resume.set()
+        await cleanup_started.wait()
+        stream.close()
+        assert not client.closed and not consumer.done()
+        cleanup_release.set()
+        await consumer
+    assert client.closed and client.upstream.closed and client.close_count == 1
+    assert stream.result == {"role": "assistant", "content": "partialafter close"}
+
+
+async def test_context_exit_defers_cleanup_until_active_read_returns(monkeypatch, paused_upstream):
+    client = FakeClient([chat_event(content="partial"), chat_event(content="after close")])
+    monkeypatch.setattr("my_llm.codec.openai.chat.transport.AsyncOpenAI", lambda **_: client)
+    stream = await make_llm("openai_chat", "openai_chat").generate(
+        messages=[{"role": "user", "content": "hi"}], stream=True
+    )
+    received = []
+
+    async def consume():
+        async for event in stream:
+            received.append(event)
+
+    async with asyncio.timeout(5):
+        async with stream:
+            consumer = asyncio.create_task(consume())
+            await paused_upstream.wait()
+        count = len(received)
+        assert not consumer.done() and not client.closed
+        client.upstream.resume.set()
+        await consumer
+    assert len(received) == count
+    assert client.closed and client.upstream.closed and client.close_count == 1
+
+
 @pytest.mark.parametrize("policy", ["raise", "hook"])
-@pytest.mark.parametrize("where", ["upstream", "consumer", "consumer_error"])
+@pytest.mark.parametrize("where", ["upstream", "consumer", "consumer_error", "external_close"])
 async def test_partial_result_error_replaces_consumer_exception(
     monkeypatch, paused_upstream, policy, where
 ):
     event = chat_event(content="partial")
     event["choices"][0]["delta"]["feedback"] = "offline-feedback"
-    client = FakeClient([event])
+    client = FakeClient([event, chat_event(content="after close")])
     monkeypatch.setattr("my_llm.codec.openai.chat.transport.AsyncOpenAI", lambda **_: client)
 
     def fail_hook(*args):
@@ -263,7 +389,7 @@ async def test_partial_result_error_replaces_consumer_exception(
     async def consume():
         async with stream:
             async for output in stream:
-                if where != "upstream" and output.get("delta", {}).get("text"):
+                if where in ("consumer", "consumer_error") and output.get("delta", {}).get("text"):
                     paused_upstream.set()
                     if where == "consumer_error":
                         raise RuntimeError("consumer processing failed")
@@ -273,7 +399,11 @@ async def test_partial_result_error_replaces_consumer_exception(
     expected = SemanticLossError if policy == "raise" else SemanticLossHookException
     async with asyncio.timeout(5):
         await paused_upstream.wait()
-        if where != "consumer_error":
+        if where == "external_close":
+            stream.close()
+            assert not client.closed and stream.result is None
+            client.upstream.resume.set()
+        elif where != "consumer_error":
             task.cancel()
         with pytest.raises(expected) as caught:
             await task
@@ -311,7 +441,9 @@ async def test_interrupted_stream_does_not_clear_other_successful_usage(monkeypa
     assert llm.get_last_usage() == Usage(total=7)
 
     if exit_mode == "early":
-        await pending.aclose()
+        pending.close()
+        with pytest.raises(StopAsyncIteration):
+            await anext(pending)
     else:
         error = RuntimeError if exit_mode == "failure" else asyncio.CancelledError
         pending_client.upstream.failure = error("interrupted")

@@ -529,6 +529,8 @@ class MyLLM:
                 )
                 chunk_offset = 0
                 async for event in upstream:
+                    if state.close_requested:
+                        raise GeneratorExit
                     encoded = self._codec._encode_chunks(
                         chunks=[event],
                         input_format=profile.protocol,
@@ -540,6 +542,8 @@ class MyLLM:
                     if streaming and emitted:
                         for output in self._render(emitted, state, stdio_protocol):
                             yield output
+                if state.close_requested:
+                    raise GeneratorExit
                 final = state.finish()
                 if streaming:
                     for output in self._render(final, state, stdio_protocol):
@@ -587,7 +591,8 @@ class MyLLM:
                     exc.partial_message = partial
                 else:
                     state.result = partial
-            raise
+            if not isinstance(exc, GeneratorExit):
+                raise
 
     async def generate_json(
         self,

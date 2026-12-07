@@ -480,9 +480,12 @@ async def test_external_close_suppresses_sdk_events_and_keeps_consumer_and_other
         for body in transport.bodies.values():
             await body.waiting.wait()
         count = len(received[0])
-        streams[0].close()
+        with pytest.raises(TimeoutError):
+            await streams[0].aclose(0)
         assert not consumers[0].done() and not transport.bodies[0].closed
         transport.bodies[0].resume.set()
+        await streams[0].aclose(5)
+        assert streams[0].result == {"role": "assistant", "content": "reply-0"}
         assert await consumers[0] == "consumer continued"
         assert len(received[0]) == count
         assert streams[0].result == {"role": "assistant", "content": "reply-0"}

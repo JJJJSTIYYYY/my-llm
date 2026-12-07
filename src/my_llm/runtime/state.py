@@ -131,6 +131,7 @@ class StreamState:
         self.sequence_number = 0
         self.stream_indices: dict[tuple, int] = {}
         self.result: Any = None
+        self.close_requested = False
         self._final_messages: list[dict] | None = None
 
     def _new_block(self, content: dict) -> BlockState:

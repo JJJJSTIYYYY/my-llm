@@ -171,3 +171,47 @@ async def test_close_in_body_stops_iteration_without_reading_ahead(
     assert reads == 1
     assert stream.result == {"role": "assistant", "content": "ok"}
     assert sdk_factory[0].close_count == 1
+
+
+async def test_aclose_handles_unstarted_idle_and_completed_streams(sdk_factory):
+    llm = make_llm()
+    unstarted = await llm.generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+    await unstarted.aclose(5)
+    assert not sdk_factory and unstarted.result is None
+
+    stream = await llm.generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+    async with stream:
+        async for event in stream:
+            if any(choice["delta"].get("content") for choice in event.get("choices", [])):
+                await asyncio.gather(stream.aclose(5), stream.aclose(5))
+                assert stream.result == {"role": "assistant", "content": "ok"}
+                assert sdk_factory[0].closed and sdk_factory[0].upstream.closed
+    await stream.aclose(5)
+    assert sdk_factory[0].close_count == 1
+
+    completed = await llm.generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+    async with completed:
+        async for _ in completed:
+            pass
+    saved = completed.result
+    await completed.aclose(0)
+    assert completed.result is saved
+
+
+@pytest.mark.parametrize("resource", ["response", "client"])
+async def test_aclose_propagates_cleanup_failure(sdk_factory, monkeypatch, resource):
+    target = FakeStream if resource == "response" else FakeClient
+    original_close = target.close
+
+    async def fail_close(self):
+        await original_close(self)
+        raise RuntimeError("cleanup failed")
+
+    monkeypatch.setattr(target, "close", fail_close)
+    stream = await make_llm().generate(messages=[{"role": "user", "content": "hi"}], stream=True)
+    await anext(stream)
+    client = sdk_factory[0]
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        await stream.aclose(5)
+    assert client.closed and client.upstream.closed
+    assert stream.result is None

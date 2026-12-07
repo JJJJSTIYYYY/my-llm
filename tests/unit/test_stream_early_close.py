@@ -242,8 +242,9 @@ async def test_cancellation_saves_partial_result_and_discards_tools(
 
 
 @pytest.mark.parametrize("stdio", [*PROTOCOLS, "middleware"])
+@pytest.mark.parametrize("ending", ["data", "eof"])
 async def test_external_close_suppresses_in_flight_events_without_cancelling_consumer(
-    monkeypatch, paused_upstream, stdio
+    monkeypatch, paused_upstream, stdio, ending
 ):
     client = FakeClient(
         [
@@ -261,6 +262,8 @@ async def test_external_close_suppresses_in_flight_events_without_cancelling_con
             chat_event(content="after close"),
         ]
     )
+    if ending == "eof":
+        client.events.pop()
     monkeypatch.setattr("my_llm.codec.openai.chat.transport.AsyncOpenAI", lambda **_: client)
     llm = make_llm("openai_chat", stdio)
     history = (
@@ -282,17 +285,16 @@ async def test_external_close_suppresses_in_flight_events_without_cancelling_con
     async with asyncio.timeout(5):
         await paused_upstream.wait()
         count = len(received)
-        stream.close()
-        stream.close()
+        with pytest.raises(TimeoutError):
+            await stream.aclose(time_out=0)
         assert not task.done() and not client.closed and stream.result is None
         client.upstream.resume.set()
+        await stream.aclose(time_out=5)
+        assert client.closed and stream.result is not None
         assert await task == "consumer continued"
     assert len(received) == count
     content = assistant_content(stream.result, stdio)
-    assert (
-        "".join(part.text for part in content if isinstance(part, TextContent))
-        == "partialafter close"
-    )
+    assert "".join(part.text for part in content if isinstance(part, TextContent)) == "partial"
     assert not any(isinstance(part, ToolCall) for part in content)
     assert not task.cancelled()
     stream.close()
@@ -329,10 +331,22 @@ async def test_repeated_close_during_cleanup_does_not_restart_it(monkeypatch, pa
         await cleanup_started.wait()
         stream.close()
         assert not client.closed and not consumer.done()
+        waiting = asyncio.Event()
+
+        async def wait_closed():
+            waiting.set()
+            await stream.aclose()
+
+        cancelled_waiter = asyncio.create_task(wait_closed())
+        await waiting.wait()
+        cancelled_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled_waiter
         cleanup_release.set()
+        await asyncio.gather(stream.aclose(5), stream.aclose(5))
         await consumer
     assert client.closed and client.upstream.closed and client.close_count == 1
-    assert stream.result == {"role": "assistant", "content": "partialafter close"}
+    assert stream.result == {"role": "assistant", "content": "partial"}
 
 
 async def test_context_exit_defers_cleanup_until_active_read_returns(monkeypatch, paused_upstream):
@@ -400,9 +414,12 @@ async def test_partial_result_error_replaces_consumer_exception(
     async with asyncio.timeout(5):
         await paused_upstream.wait()
         if where == "external_close":
-            stream.close()
+            with pytest.raises(TimeoutError):
+                await stream.aclose(0)
             assert not client.closed and stream.result is None
             client.upstream.resume.set()
+            with pytest.raises(expected):
+                await stream.aclose(5)
         elif where != "consumer_error":
             task.cancel()
         with pytest.raises(expected) as caught:

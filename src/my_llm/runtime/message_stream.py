@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from typing import Any
 
@@ -36,9 +37,12 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         """Bind a response generator and its state without starting network I/O."""
         self._iterator = iterator
         self._state = state
-        self._closed = False
         self._iterating = False
         self._cleanup_started = False
+        self._close_future: asyncio.Future[BaseException | None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._cleanup_task: asyncio.Task[None] | None = None
 
     @property
     def result(self) -> Any:
@@ -74,15 +78,20 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
             raise RuntimeError("MessageStream is already being consumed")
         self._iterating = True
         try:
-            if not self._closed:
+            if not self._state.close_requested:
                 event = await anext(self._iterator)
-                if not self._closed:
+                if not self._state.close_requested:
                     return event
             raise StopAsyncIteration
         # Exhaustion and cancellation must release resources as well as errors.
-        except BaseException:
+        except BaseException as exc:
             self.close()
-            await self._finish()
+            await self._finish(
+                None if isinstance(exc, (StopAsyncIteration, asyncio.CancelledError)) else exc
+            )
+            error = await asyncio.shield(self._close_future)
+            if error is not None:
+                raise error
             raise
         finally:
             self._iterating = False
@@ -106,13 +115,44 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         result, tool calls and usage. An unstarted stream creates no SDK client and
         keeps result None. The MyLLM instance remains available for other calls.
         """
-        self._closed = True
+        self._state.close_requested = True
 
-    async def _finish(self) -> None:
+    async def aclose(self, time_out: float | None = None) -> None:
+        """Request close and wait for resources and result processing to finish.
+
+        Args:
+            time_out: Maximum seconds to wait, or None to wait without a deadline.
+
+        Return None after the response and SDK client have closed and result is
+        available. An unstarted stream keeps result None. An idle generator is
+        closed here; an active read finishes cooperatively without being cancelled.
+        Safe in the consumer body, from another task, and on repeated calls.
+
+        Raises:
+            TimeoutError: Cleanup did not complete within time_out. The close flag
+                remains set; cleanup and other waiters are not cancelled.
+            CancelledError: The caller was cancelled; cleanup and other waiters
+                are not cancelled.
+
+        Generation, cleanup and result-conversion errors propagate with their
+        original types; result may be None.
+        """
+        self.close()
+        if not self._iterating and not self._cleanup_started and self._cleanup_task is None:
+            self._cleanup_task = asyncio.create_task(self._finish())
+        error = await asyncio.wait_for(asyncio.shield(self._close_future), timeout=time_out)
+        if error is not None:
+            raise error
+
+    async def _finish(self, error: BaseException | None = None) -> None:
         """Close the idle generator once and publish its partial result if started."""
         if not self._cleanup_started:
             self._cleanup_started = True
-            await self._iterator.aclose()
+            try:
+                await self._iterator.aclose()
+            except BaseException as exc:
+                error = exc
+            self._close_future.set_result(error)
 
     async def __aenter__(self) -> MessageStream:
         """Return this stream for managed asynchronous consumption."""
@@ -129,3 +169,6 @@ class MessageStream(AsyncIterator[dict[str, Any] | MessageEvent]):
         self.close()
         if not self._iterating:
             await self._finish()
+            error = await asyncio.shield(self._close_future)
+            if error is not None:
+                raise error

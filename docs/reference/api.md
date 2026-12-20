@@ -515,6 +515,13 @@ Parameter 覆盖时替换完整声明。Config 字典按键合并，嵌套值整
 `ModelProfile.supported_roles` 为固定类属性 `("system", "user", "assistant", "tool")`，不是构造参数。
 Provider 与 Model 均为可变的、仅限关键字参数的 dataclass；用 `dataclasses.replace()` 创建配置变体。
 
+两者均提供类方法 `from_dict(data, *, protocol=None) -> Self`，支持字段值简写、
+`dataclasses.asdict()` 重建、按协议默认声明补齐参数以及嵌套模型目录，
+并将字段值或 default_value 中的 `"omit"` 字符串恢复为 omit 对象。
+实例方法 `to_dict() -> dict[str, Any]` 输出包含全部字段和包装信息的独立快照，
+将 omit 对象递归转为 `"omit"` 字符串；保留未设置的 None，不解析继承配置。
+字典格式、协议上下文、所有权和异常规则统一见[从字典程序化重建](configuration.md#从字典程序化重建)。
+
 ### `OverridableProfile`
 
 Provider 与 Model 共享以下覆盖项，均默认 `None`，表示继承：

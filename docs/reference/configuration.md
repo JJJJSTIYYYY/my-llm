@@ -47,6 +47,502 @@ assert responses.protocol == "openai_responses"
 assert responses.parameter("max_tokens").path == "$.max_output_tokens"
 ```
 
+## 从字典程序化重建
+
+已有普通配置字典时，可以用 `from_dict()` 创建 Provider 和 Model，省去手工构造
+`Attribute`、`Config`、`InputParameter` 等包装对象。已有 Profile 时，可以用
+`to_dict()` 输出完整字典，修改后再重建，也可以保存为 JSON 后恢复。
+`from_dict()` 仍接受标准 `dataclasses.asdict()` 产生的 Python 字典。
+
+两个入口的调用形式相同，都返回新实例：
+
+```text
+ProviderProfile.from_dict(data, *, protocol=None)
+ModelProfile.from_dict(data, *, protocol=None)
+provider.to_dict()
+model.to_dict()
+```
+
+`data` 的键是 Profile 字段名，例如 `model`、`timeout`、`max_tokens`。
+关键字参数 `protocol=` 提供补齐参数声明时使用的协议上下文，
+与字典中的 `"protocol"` 字段有不同作用，见[独立重建 Model 时如何传协议](#独立重建-model-时如何传协议)。
+
+### 先创建 Provider 和 Model，再交给 MyLLM
+
+下面的例子创建使用 OpenAI Responses 协议的配置。`demo` 是模型 ID 占位值，
+实际调用时替换为服务支持的模型 ID，并按[字段说明中的认证示例](#provider-与-model-字段)提供认证。
+示例只创建配置和 MyLLM，不发送网络请求；需要已安装 `my-llm-py[openai]`。
+
+```python
+from my_llm import ModelProfile, MyLLM, ProviderProfile
+
+provider_data = {
+    "protocol": "openai_responses",
+    "timeout": 30,
+    "max_retries": 2,
+}
+model_data = {
+    "model": "demo",
+    "max_tokens": 2048,
+    "supports_function_calling": True,
+}
+
+provider = ProviderProfile.from_dict(provider_data)
+model = ModelProfile.from_dict(model_data, protocol=provider.protocol.default_value)
+llm = MyLLM(provider=provider, model=model, stdio_protocol="openai_chat")
+
+assert provider.timeout.default_value == 30
+assert model.model.default_value == "demo"
+assert model.max_tokens.default_value == 2048
+assert model.max_tokens.path == "$.max_output_tokens"
+assert model.protocol is None
+```
+
+这里自动完成了以下转换：
+
+| 字典中的配置 | 得到的 Profile 字段 |
+| --- | --- |
+| `"protocol": "openai_responses"` | `Config(default_value="openai_responses")` |
+| `"timeout": 30` | `Config(default_value=30)` |
+| `"model": "demo"` | `Attribute(default_value="demo")` |
+| `"max_tokens": 2048` | `InputParameter(path="$.max_output_tokens", default_value=2048)` |
+| `"supports_function_calling": True` | `Config(default_value=True)` |
+
+包装类型由 Profile 的字段声明决定，无需在字典中指定类型名。
+参数的 `name` 和 `source` 也会自动绑定，例如 `max_tokens.name == "max_tokens"`、
+`max_tokens.source == "input"`。读取配置值仍使用 `.default_value`。
+Provider 与 Model 的全部可用字段见[字段说明](#provider-与-model-字段)。
+创建后的 `llm` 按普通方式调用 [`generate`](api.md#await-myllmgenerate)；
+`from_dict()` 本身只负责创建配置。
+
+### 需要 comment、支持状态或自定义路径时，写声明字典
+
+普通值简写适合只设置值的情况。如果还需要说明文字、参数路径等选项，
+将该字段的值改成一个描述包装对象的字典：
+
+```python
+from my_llm import ModelProfile
+
+model = ModelProfile.from_dict(
+    {
+        "model": {"default_value": "demo", "comment": "应用中使用的模型"},
+        "max_tokens": {"default_value": 2048, "comment": "默认输出上限"},
+        "supports_vision": {"default_value": True},
+    },
+    protocol="openai_responses",
+)
+
+assert model.model.comment == "应用中使用的模型"
+assert model.max_tokens.path == "$.max_output_tokens"
+assert model.max_tokens.comment == "默认输出上限"
+```
+
+`default_value` 表示包装对象保存的值。例如，`"max_tokens": 2048` 与
+`"max_tokens": {"default_value": 2048}` 得到相同的参数声明。
+声明字典本身不会作为一个整体发送给供应商。
+
+| 字段所属类型 | 声明字典可写的选项 |
+| --- | --- |
+| Attribute，例如 model、max_context_window | default_value（必填）、comment |
+| Config，例如 timeout、supports_vision | default_value（必填）、comment |
+| InputParameter，例如 api_key、max_tokens | path、default_value、supports、comment |
+| OutputParameter，例如 content、reasoning_content | path、default_value、supports、comment、event_type |
+
+Parameter 的 `path` 可以从默认声明中补齐。补齐顺序是：先使用当前 Profile 类对此字段声明的默认参数，
+没有时再查询所选协议的 Codec 默认参数，然后应用字典中给出的选项。
+这会同时保留默认声明中的 supports、event_type 等信息。
+例如默认 `supports=False` 的参数，仅提供 default_value 不会自动将其启用；
+应在确认服务支持后显式设置 `supports=True`。
+
+兼容服务需要不同字段位置时，可以直接给出完整参数声明：
+
+```python
+from my_llm import ProviderProfile
+
+provider = ProviderProfile.from_dict({
+    "protocol": "openai_chat",
+    "max_tokens": {
+        "path": "$.max_tokens",
+        "default_value": 4096,
+        "supports": True,
+        "comment": "此服务使用旧式输出上限字段",
+    },
+})
+
+assert provider.max_tokens.path == "$.max_tokens"
+assert provider.max_tokens.default_value == 4096
+```
+
+**显式给出 path 后，该参数采用完整声明模式，其余选项使用包装类型自己的默认值。**
+其中 default_value 默认 omit、supports 默认 True、输出 event_type 默认空字符串；
+不会再从 Codec 中拼接这些选项。已有的包装对象也直接按构造函数规则使用，不再补齐。
+参数路径及输出 event_type 的含义见[参数与行为配置](#参数与行为配置)。
+
+### extra_body 等业务字典要放在 default_value 里面
+
+字段值本身是字典时，`from_dict()` 会将它理解为上一节的“声明字典”。
+所以 extra_body、extra_headers、reasoning_effort_mapping，以及参数的字典类型默认值，
+都要用 `default_value` 再包一层：
+
+```python
+from my_llm import ProviderProfile
+
+provider = ProviderProfile.from_dict({
+    "protocol": "openai_responses",
+    "extra_body": {"default_value": {"temperature": 0.5}},
+    "extra_headers": {"default_value": {"X-App-Name": "example"}},
+    "reasoning_enable": {
+        "default_value": {"effort": "medium", "summary": "detailed"},
+    },
+})
+
+assert provider.extra_body.default_value == {"temperature": 0.5}
+assert provider.reasoning_enable.path == "$.reasoning"
+```
+
+例如 `"extra_body": {"temperature": 0.5}` 会报错，因为 temperature
+不是 Config 的构造选项。应写成示例中的
+`"extra_body": {"default_value": {"temperature": 0.5}}`。
+
+### 独立重建 Model 时如何传协议
+
+只设置模型 ID 时，不需要知道 Provider 的协议：
+`ModelProfile.from_dict({"model": "demo"})` 即可。
+如果还要把 `"max_tokens": 2048` 这样的简写变成参数声明，就需要知道对应的参数路径。
+可以通过以下两种方式提供协议：
+
+```python
+from my_llm import ModelProfile
+
+# 用法一：模型将继承 Provider 的协议；这里只传入重建时所需的上下文。
+inherited = ModelProfile.from_dict(
+    {"model": "demo", "max_tokens": 2048}, protocol="openai_responses"
+)
+assert inherited.protocol is None
+assert inherited.max_tokens.path == "$.max_output_tokens"
+
+# 用法二：模型自己指定协议，之后也会覆盖 Provider 的协议。
+explicit = ModelProfile.from_dict({
+    "model": "demo",
+    "protocol": "openai_responses",
+    "max_tokens": 2048,
+})
+assert explicit.protocol.default_value == "openai_responses"
+```
+
+关键字参数 `protocol=` 只参与重建，不会写进返回模型的 `protocol` 字段。
+字典里的 `"protocol"` 则是模型自身的配置。模型自己的协议优先于传入的上下文；
+扩展子类声明的默认协议也算自身配置。字典显式给出 `"protocol": None` 时继承上下文。
+
+如果既没有可用的默认参数，也没有协议上下文，就要自行给出 path，例如
+`ModelProfile.from_dict({"model": "demo", "max_tokens": {"path": "$.max_output_tokens", "default_value": 2048}})`。
+仅写 `ModelProfile.from_dict({"model": "demo", "max_tokens": 2048})` 会因无法补齐 path 而报错。
+
+上下文在重建时就会确定参数路径。后续若把模型交给另一种协议的 Provider，
+已有路径不会自动更换；应按目标协议重新重建模型，或在模型中明确配置协议。
+
+### 把多个模型一起放进 Provider.models
+
+Provider 可以包含模型目录。目录中的字典会自动恢复为 ModelProfile，
+并取得 Provider 的协议上下文，因此无需逐个传入 `protocol=`：
+
+```python
+from my_llm import MyLLM, ProviderProfile
+
+provider = ProviderProfile.from_dict({
+    "protocol": "openai_chat",
+    "models": [
+        {"model": "chat-model", "max_tokens": 1024},
+        {
+            "model": "responses-model",
+            "protocol": "openai_responses",
+            "max_tokens": 2048,
+        },
+    ],
+})
+
+chat, responses = provider.list_models()
+assert chat.model.default_value == "chat-model"
+assert chat.protocol is None
+assert chat.max_tokens.path == "$.max_completion_tokens"
+assert responses.protocol.default_value == "openai_responses"
+assert responses.max_tokens.path == "$.max_output_tokens"
+
+# 目录不自动选模型，创建 MyLLM 时仍须显式传入所选 ModelProfile。
+llm = MyLLM(provider=provider, model=responses, stdio_protocol="openai_chat")
+assert llm.resolved_profile.protocol == "openai_responses"
+```
+
+若目录本身需要说明文字，可以将上面的列表放入
+`"models": {"default_value": [...], "comment": "可选模型"}`。
+目录也可以混用已有 ModelProfile 实例和模型字典；已有实例会复用。
+from_dict 不会根据模型 ID 查询或推断视觉、工具调用、上下文窗口等模型能力，
+这些值仍由配置显式给出或采用字段默认值。
+
+### None、omit 和 default_value 里的空值如何选择
+
+下面以基础 ModelProfile 的 max_tokens 为例。字段层面的继承或禁用，
+与参数默认值本身为空，是不同配置：
+
+| 字典里的写法 | 得到的 model.max_tokens | 含义 |
+| --- | --- | --- |
+| 不写 max_tokens，或 `"max_tokens": None` | None | 继承 Provider / 协议默认参数声明 |
+| `"max_tokens": omit` | omit | 禁用此参数声明的自动应用 |
+| `"max_tokens": "omit"` | omit | 与上面相同，适合 JSON 等文本配置 |
+| `"max_tokens": {"default_value": None}` | InputParameter，default_value 为 None | 保留参数声明，缺值时使用实际空值 |
+| `"max_tokens": {"default_value": omit}` | InputParameter，default_value 为 omit | 保留参数声明，不补默认 token 值 |
+
+后两种写法仍需通过协议上下文补齐 path，或自行提供 path。具体写法如下：
+
+```python
+from my_llm import ModelProfile, omit
+
+disabled = ModelProfile.from_dict({"model": "demo", "max_tokens": omit})
+explicit_null = ModelProfile.from_dict(
+    {"model": "demo", "max_tokens": {"default_value": None}},
+    protocol="openai_responses",
+)
+assert disabled.max_tokens is omit
+assert explicit_null.max_tokens.default_value is None
+assert explicit_null.max_tokens.path == "$.max_output_tokens"
+```
+
+Config 的 `{"default_value": None}` 同样表示实际空值。
+Attribute 则须满足对应字段的值类型要求，例如模型 ID 必须是非空字符串。
+字段禁用与单次请求省略的完整规则见[继承、默认值和省略](#继承默认值和省略)。
+
+### 在 JSON 配置里用字符串 "omit" 表示省略
+
+`from_dict()` 会将精确的小写字符串 `"omit"` 转为公共 `omit` 对象。
+支持字段值本身、包装字典中的 default_value，以及 default_value 内嵌套的字典、列表、元组。
+因此不需要为 JSON 配置编写自定义的省略标记解析：
+
+```python
+import json
+
+from my_llm import ModelProfile, omit
+
+config_json = '''{
+    "model": "demo",
+    "max_tokens": "omit",
+    "reasoning_enable": {"default_value": "omit"},
+    "extra_body": {"default_value": {"remove_this_option": "omit"}}
+}'''
+model = ModelProfile.from_dict(json.loads(config_json), protocol="openai_responses")
+
+assert model.max_tokens is omit
+assert model.reasoning_enable.default_value is omit
+assert model.extra_body.default_value["remove_this_option"] is omit
+```
+
+字段值 `"omit"` 禁用整个声明；`{"default_value": "omit"}` 保留包装对象，
+只把其中的默认值设为 omit。两者的区别与上一节的 Python omit 写法相同。
+`"Omit"`、`" omit"`、`"omit "` 都是普通字符串，不会转为省略标记。
+
+转换仅针对配置值。字典键，以及声明中的 comment、path、event_type 等信息保留原样，
+例如 `{"default_value": "omit", "comment": "omit"}` 中，默认值变为 omit，说明文字仍是字符串。
+模型目录中的每个模型也按这些规则解析，目录 comment 不受影响。
+已经构建好的包装对象和模型实例按原构造规则使用，不重新解析其内部字符串。
+
+`"omit"` 是字段值和 default_value 业务值中的保留字符串，不能同时表示这些位置的普通文本。
+直接使用 Python `omit` 对象仍然有效。
+
+### 用 to_dict 输出完整配置
+
+`ProviderProfile.to_dict()` 和 `ModelProfile.to_dict()` 不需要参数，返回独立的完整配置快照。
+结果包含当前实例的全部 dataclass 字段，包括未设置的 None、字段默认值、扩展子类字段、
+模型目录，以及包装对象中的 comment、path、supports、event_type、name、source 等信息。
+ClassVar（例如 ModelProfile.supported_roles）不输出。
+
+下面创建一个只有模型 ID 和禁用思考路由设置的 Model，并输出完整结果：
+
+```python
+import json
+
+from my_llm import ModelProfile
+
+model = ModelProfile.from_dict({"model": "demo", "reasoning_enable": "omit"})
+data = model.to_dict()
+assert data["reasoning_enable"] == "omit"
+print(json.dumps(data, ensure_ascii=False, indent=2))
+```
+
+ModelProfile 的完整输出如下；None 输出为 JSON null，omit 对象输出为 JSON 字符串 `"omit"`：
+
+```json
+{
+  "protocol": null,
+  "extra_headers": null,
+  "extra_body": null,
+  "reasoning_effort_mapping": null,
+  "max_tokens": null,
+  "content": null,
+  "reasoning_content": null,
+  "feedback_reasoning_item": null,
+  "reasoning_enable": "omit",
+  "reasoning_effort": null,
+  "should_feedback_reasoning_item": null,
+  "model": {
+    "default_value": "demo",
+    "comment": null
+  },
+  "max_context_window": {
+    "default_value": 256000,
+    "comment": null
+  },
+  "supports_function_calling": null,
+  "supports_vision": null,
+  "supports_message_name": null
+}
+```
+
+ProviderProfile 可以用相同方式导出。下面设置应用层 Provider 标识、上游协议和连接选项：
+
+```python
+import json
+
+from my_llm import ProviderProfile
+
+provider = ProviderProfile.from_dict({
+    "provider": "example-provider",
+    "protocol": "openai_responses",
+    "timeout": 30,
+    "max_retries": 2,
+})
+print(json.dumps(provider.to_dict(), ensure_ascii=False, indent=2))
+```
+
+ProviderProfile 的完整输出如下：
+
+```json
+{
+  "protocol": {
+    "default_value": "openai_responses",
+    "comment": null,
+    "name": "protocol"
+  },
+  "extra_headers": null,
+  "extra_body": null,
+  "reasoning_effort_mapping": null,
+  "max_tokens": null,
+  "content": null,
+  "reasoning_content": null,
+  "feedback_reasoning_item": null,
+  "reasoning_enable": null,
+  "reasoning_effort": null,
+  "should_feedback_reasoning_item": null,
+  "provider": {
+    "default_value": "example-provider",
+    "comment": null
+  },
+  "base_url": null,
+  "api_key": null,
+  "timeout": {
+    "default_value": 30,
+    "comment": null,
+    "name": "timeout"
+  },
+  "max_retries": {
+    "default_value": 2,
+    "comment": null,
+    "name": "max_retries"
+  },
+  "supports_stream": null,
+  "usage_mode": null,
+  "models": null
+}
+```
+
+provider 是 `Attribute[str]`，因此与 model 一样输出 default_value 和 comment；
+protocol、timeout、max_retries 是 Config，还会输出绑定的 name。
+如果输入省略 provider，默认采用协议名。
+本例未设置模型目录，所以 models 为 null；设置后，该字段会输出
+`{"default_value": [完整的 ModelProfile 字典, ...], "comment": null}`。
+
+“完整”指当前 Profile 本身的所有字段，不是 Provider、Model 与 Codec 合并后的配置。
+例如上面的 max_tokens 仍是 None，不会被替换成协议默认参数；导出过程也不查询 Codec。
+已配置的 api_key 也会输出，即使该字段在 repr 中被隐藏。
+
+### 已有 Profile 转成字典，修改后再重建
+
+`to_dict()` 会将每个 omit 对象转为字符串 `"omit"`，包括嵌套模型和业务字典中的标记。
+对于业务值本身可由 JSON 表示的配置，可以直接执行“导出 → 修改 → JSON 编码 → 解码 → 重建”：
+
+```python
+import json
+
+from my_llm import ProviderProfile
+
+original = ProviderProfile.from_dict({
+    "protocol": "openai_responses",
+    "models": [{"model": "demo", "max_tokens": 2048}],
+})
+snapshot = original.to_dict()
+
+# to_dict 产生的是完整包装结构，所以这里修改的是 default_value。
+snapshot["models"]["default_value"][0]["max_tokens"]["default_value"] = 4096
+config_json = json.dumps(snapshot, ensure_ascii=False)
+rebuilt = ProviderProfile.from_dict(json.loads(config_json))
+
+assert original.list_models()[0].max_tokens.default_value == 2048
+assert rebuilt.list_models()[0].max_tokens.default_value == 4096
+assert rebuilt is not original
+```
+
+to_dict 返回的嵌套字典、列表等可变数据与原 Profile 隔离，可以直接修改快照。
+自定义 dataclass 值也会展开为字典，其他自定义对象按 deepcopy 规则复制；
+如果业务值包含 JSON 不支持的对象，仍需应用自行提供对应编码方式。
+恢复快照时，name / source 会按当前字段声明重新绑定，不必手动删除。
+
+from_dict 不修改输入字典。需要将字符串标记转换成 omit 时，会创建包含改动的容器；
+没有发生转换的嵌套业务值仍按普通构造函数规则共享。
+标准 asdict 的结果也可以传给 from_dict，但其中的 omit 仍是 Python 对象；
+需要包含字符串省略标记的导出配置时，使用 to_dict。
+
+### 扩展 Profile 使用自己的 from_dict
+
+扩展类也继承此方法。通过子类调用会返回子类实例，并识别子类新增字段；
+参数缺少 path 时，还会优先使用子类为该字段声明的默认参数：
+
+```python
+from dataclasses import dataclass, field
+
+from my_llm import Attribute, InputParameter, ModelProfile
+
+
+@dataclass(kw_only=True)
+class AppModel(ModelProfile):
+    label: Attribute[str] | None = None
+    vendor_budget: InputParameter[int] = field(
+        default_factory=lambda: InputParameter(
+            path="$.extra_body.vendor_budget", default_value=256
+        )
+    )
+
+
+model = AppModel.from_dict({"model": "demo", "label": "展示名称", "vendor_budget": 512})
+assert isinstance(model, AppModel)
+assert model.label.default_value == "展示名称"
+assert model.vendor_budget.path == "$.extra_body.vendor_budget"
+assert model.vendor_budget.default_value == 512
+assert AppModel.from_dict(model.to_dict()) == model
+```
+
+调用 `ModelProfile.from_dict()` 只识别基础 ModelProfile 的字段，
+不能根据字典内容自动选择 AppModel。扩展类的字段声明规则见[继承扩展 Profile](#继承扩展-profile)。
+
+### 出错时检查什么
+
+| 情况 | 处理方式 |
+| --- | --- |
+| 字段名拼错、缺少必填 model，或声明字典含未知选项 | 抛出 ConfigurationError；核对字段名和本节的声明选项表 |
+| 参数没有 path，也无法从类或协议默认声明中补齐 | 抛出 ConfigurationError；传入正确协议上下文，或显式配置 path |
+| 查询默认参数时使用了未注册或不可用协议 | 抛出 UnsupportedProviderError；核对协议名，自定义协议先注册 |
+| 补齐参数所需的可选 SDK 未安装 | 抛出 ModuleNotFoundError；安装对应的 openai / anthropic 扩展依赖 |
+
+from_dict 负责恢复配置结构，完整字段类型、连接值和协议约束由 MyLLM / MyCodec 业务入口校验。
+因此，成功重建并不代表目标服务接受这些参数值。
+
 ## 参数与行为配置
 
 以下类型均可从 `my_llm` 导入，`Attribute`、`Parameter` 与 `Config` 都是可变的 kw_only dataclass：

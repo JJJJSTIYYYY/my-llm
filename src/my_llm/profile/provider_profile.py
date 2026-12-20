@@ -32,6 +32,8 @@ class ProviderProfile(OverridableProfile):
     This is a mutable keyword-only dataclass with explicit catalogue mutation
     methods. None inherits a setting; omit disables it. Parameter overrides
     replace a whole declaration; Config dictionaries merge by key.
+    Use from_dict / to_dict to restore and export configuration dictionaries
+    including nested model entries.
     Additional keyword fields are inherited from OverridableProfile.
     """
 

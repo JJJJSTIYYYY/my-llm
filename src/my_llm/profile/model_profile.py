@@ -29,7 +29,8 @@ class ModelProfile(OverridableProfile):
     omit disables an override. supported_roles is the fixed class attribute
     ("system", "user", "assistant", "tool"), not a constructor option.
     Additional keyword fields are inherited from OverridableProfile.
-    Use dataclasses.replace to derive a model profile.
+    Use from_dict / to_dict to restore and export complete configuration
+    dictionaries, or dataclasses.replace to derive a model profile.
     """
 
     model: Attribute[str]

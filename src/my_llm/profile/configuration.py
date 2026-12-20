@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from my_llm.basic.exceptions import ConfigurationError
 from my_llm.profile.base import Profile
@@ -121,6 +122,91 @@ class OverridableProfile(Profile):
     @set_attr
     def __post_init__(self) -> None:
         pass
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any], *, protocol: Protocol | None = None) -> Self:
+        """Rebuild a provider/model profile from configuration or dataclasses.asdict.
+
+        Args:
+            data: Field names mapped to declarations, declaration dictionaries,
+                raw scalar values, None (inherit), or omit / "omit" (disable). Attribute
+                and Config dictionaries use ``default_value`` and optional
+                ``comment``; dictionary payloads must be inside default_value.
+                Parameter dictionaries accept path, default_value, supports,
+                comment and, for outputs, event_type. A raw parameter value
+                supplies default_value. Provider models may contain model dicts.
+            protocol: Inherited protocol used only to fill parameter declaration
+                details. The profile's protocol (including subclass defaults)
+                takes precedence. This context is passed to nested models,
+                not stored as an override.
+
+        Returns:
+            A new instance of cls. Wrapper types, names and parameter directions
+            are inferred from field declarations. When path is absent, missing
+            parameter options use the class's parameter default, or the selected
+            codec's defaults, including support and event selection.
+            An explicit path starts a complete declaration
+            using the wrapper's own defaults for unspecified options.
+            Without a protocol default, a parameter dictionary must supply path.
+            Exact "omit" strings at field-value positions and recursively inside
+            default_value payloads become the public omit singleton. Dictionary
+            keys and declaration metadata (comment, path, event_type) stay literal.
+            Containers requiring marker conversion are copied; other nested
+            mutable payloads are borrowed, as in the normal constructor.
+
+        Raises:
+            ConfigurationError: Unknown fields, missing required values or invalid
+                declarations, including a missing path without a protocol default.
+            UnsupportedProviderError: Parameter completion needs an unavailable
+                protocol. Its optional SDK may also raise ModuleNotFoundError.
+
+        This restores declarations; full configuration and protocol validation
+        still occurs at MyLLM / MyCodec business entry points. Serialized name
+        and source values are ignored and rebuilt from the declared field.
+        Existing declaration objects are reused without parsing their payloads.
+        Use to_dict for complete export with string omission markers.
+
+        Example::
+
+            model = ModelProfile.from_dict(
+                {"model": "demo", "max_tokens": 2048}, protocol="openai_responses"
+            )
+        """
+        from my_llm.profile.reconstruction import rebuild_profile
+
+        return rebuild_profile(cls, data, protocol=protocol)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Export the complete configuration as an independent dictionary snapshot.
+
+        Returns:
+            Every dataclass field in declaration order, including inherited and
+            subclass fields, unset None values, provider models, and wrapper
+            defaults and metadata. Wrappers expand into dictionaries containing
+            default_value, comment and applicable path, supports, event_type,
+            name and source fields. ClassVar attributes are excluded.
+            Every omit object becomes the exact string "omit", including inside
+            nested payloads. Mutable data is copied so edits do not affect self.
+
+        This exports the current profile, without resolving inherited settings
+        or consulting codecs. Fields set to None remain None. The dictionary can
+        be passed back to type(self).from_dict, which reconstructs identities.
+        For JSON-compatible payloads it can also be saved with json.dumps.
+        Arbitrary custom payload objects retain deepcopy semantics and may need
+        an application-specific JSON encoder. Configured api_key values are
+        included, even though they are hidden from the profile's repr.
+        The string "omit" is reserved in field and payload value positions;
+        comments and other declaration metadata may contain it literally.
+
+        Example::
+
+            data = model.to_dict()
+            data["max_tokens"]["default_value"] = 4096
+            updated = type(model).from_dict(data)
+        """
+        from my_llm.profile.reconstruction import dump_configuration
+
+        return dump_configuration(self)
 
 
 def merge_dicts(

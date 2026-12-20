@@ -122,6 +122,12 @@ Encoder / Decoder 的完整调用流程仍集中在所属类中。初始化文�
 
 先按 `ModelProfile.protocol > ProviderProfile.protocol` 选择上游，再加载该协议的 Codec 默认值；
 Model 未设置协议时继承 Provider。`stdio_protocol` 选择业务输入输出。
+`ProviderProfile.from_dict()` / `ModelProfile.from_dict()` 在配置输入边界根据字段声明恢复包装和身份，
+并在参数缺少 path 时使用 Profile 类声明的默认参数，或查询所选 Codec 的默认声明；
+内置协议路径继续由各 Codec 所有。
+这一补齐仅发生在重建接口，不改变 resolve_profiles 中 Parameter 整份替换的分层规则。
+from_dict 在配置值边界解析字符串 "omit"；to_dict 以单次递归遍历输出完整的独立配置字典，
+将 omit 转回字符串。声明的 comment、path、event_type 等信息保持原值，导出不参与协议解析。
 未设置 stdio_protocol 时，仅整批输入唯一匹配才绑定；零匹配和多匹配报 MessageValidationError。
 输入绑定及 Decoder 的同步准备阶段没有 await；BaseCodec 随后可等待异步请求损失 hook。
 固定输入只翻译一次；普通生成和 JSON 的各次尝试使用同一个组装流程。固定输入产生的损失

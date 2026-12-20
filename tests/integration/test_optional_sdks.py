@@ -28,6 +28,10 @@ def test_only_installed_sdks_are_required(installed):
 
         import my_llm
         import my_llm.codec
+        from my_llm.prebuilt import BaseProvider
+
+        for name in BaseProvider.list_providers():
+            assert BaseProvider.get(name).name == name
 
         protocols = {
             "openai": ("openai_chat", "openai_responses"),

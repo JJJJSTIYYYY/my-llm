@@ -14,7 +14,7 @@ from my_llm import (
     UserMessage,
     omit,
 )
-from my_llm.codec.openai.chat.prebuilt import chat_semantic_loss_hook as chat_hook
+from my_llm.prebuilt import chat_semantic_loss_hook as chat_hook
 from tests.performance.workloads import profiles
 
 HOOKS = {"openai_chat": chat_hook}

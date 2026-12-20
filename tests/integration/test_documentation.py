@@ -28,6 +28,8 @@ def python_blocks(path):
         "README.md",
         "docs/reference/api.md",
         "docs/reference/configuration.md",
+        "docs/reference/prebuilt.md",
+        "docs/guides/semantic-loss.md",
         "docs/guides/adding-protocol.md",
     ],
 )

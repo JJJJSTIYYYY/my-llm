@@ -16,6 +16,9 @@
 - `middleware/models.py`、`stream.py`、`protocol.py` 定义具体模型、公开事件和容器；
   `validation.py`、`history.py`、`usage.py` 分别负责内部结构检查、工具历史归一化和计数累积。
 - `basic` 保存异常、语义损失策略和协议注册；`profile` 保存配置声明、合并与解析。
+- `prebuilt` 保存供应商目录和可选 hooks，可以按协议选择配置与补偿策略。
+  hook 实现及其辅助集中在 `prebuilt/hooks/<protocol>/`，供应商目录位于 `prebuilt/provider/`。
+  该扩展层依赖具体实现模块；核心运行时与 Codec 不反向导入预设，SDK 客户端仍由 Transport 管理。
 - `utils` 只保存全项目通用的数据复制与读取、路径操作、JSON Schema 转换和 JSON 提取。
   不依赖 Profile、中间层消息模型、Codec、缓存实现或生成编排；领域策略留在所属模块。
 - `cache/compiled_cache.py` 保存进程级类型规则；`message_cache.py` 保存实例会话的已翻译历史。

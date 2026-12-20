@@ -1,8 +1,8 @@
 """Combined, explicitly enabled Chat request semantic-loss compensation."""
 
 from my_llm.basic.semantic_loss import SemanticLossContext, SemanticLossGroup
-from my_llm.codec.openai.chat.prebuilt.reasoning import reasoning_content_feedback
-from my_llm.codec.openai.chat.prebuilt.tool_images import move_tool_images_to_user_message
+from my_llm.prebuilt.hooks.openai_chat.reasoning import reasoning_content_feedback
+from my_llm.prebuilt.hooks.openai_chat.tool_images import move_tool_images_to_user_message
 
 
 def chat_semantic_loss_hook(
@@ -57,7 +57,7 @@ def chat_semantic_loss_hook(
         Given provider and model profiles configured for a Chat upstream::
 
             from my_llm import MyLLM
-            from my_llm.codec.openai.chat.prebuilt import chat_semantic_loss_hook
+            from my_llm.prebuilt import chat_semantic_loss_hook
 
             llm = MyLLM(
                 provider=provider,

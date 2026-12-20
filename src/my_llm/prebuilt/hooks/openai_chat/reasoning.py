@@ -3,8 +3,8 @@
 from weakref import WeakSet
 
 from my_llm.basic.semantic_loss import SemanticLossContext, SemanticLossGroup
-from my_llm.codec.openai.chat.prebuilt.shared import publish_messages, request_messages
 from my_llm.codec.shared.capabilities import supports_content
+from my_llm.prebuilt.hooks.openai_chat.shared import publish_messages, request_messages
 from my_llm.utils.data import read
 
 _completed: WeakSet[object] = WeakSet()
@@ -65,7 +65,7 @@ def reasoning_content_feedback(
     Example:
         Enable reasoning compensation on an existing Chat-backed instance::
 
-            from my_llm.codec.openai.chat.prebuilt import reasoning_content_feedback
+            from my_llm.prebuilt import reasoning_content_feedback
 
             llm.set_semantic_loss_policy(
                 semantic_loss_protocol="hook",

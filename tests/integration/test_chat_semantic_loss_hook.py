@@ -14,7 +14,7 @@ from my_llm import (
     UserMessage,
 )
 from my_llm.cache.message_cache import MessageCacheBatch
-from my_llm.codec.openai.chat.prebuilt import reasoning_content_feedback
+from my_llm.prebuilt import reasoning_content_feedback
 from tests.helpers.chat_history import assert_chat_tool_sequence
 from tests.helpers.profiles import parameter
 from tests.helpers.protocols import stream_events

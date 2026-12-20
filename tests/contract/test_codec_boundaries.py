@@ -135,14 +135,26 @@ def test_native_owners_follow_registered_codec_modules():
     }
 
 
-def test_native_conditions_and_sdk_clients_stay_inside_native_owners():
+def test_protocol_conditions_stay_in_native_owners_or_optional_presets():
     for path in ROOT.rglob("*.py"):
         tree = ast.parse(path.read_text())
         owner = native_owner(path)
-        if owner is None:
+        # Optional presets can choose protocol-specific settings and hooks.
+        # The shared runtime and conversion pipeline remain protocol-neutral.
+        if owner is None and not path.is_relative_to(ROOT / "prebuilt"):
             assert_no_protocol_dispatch(tree, path)
         if owner is None or path.name != "transport.py":
             assert_no_sdk_clients(tree, path)
+
+
+def test_core_does_not_depend_on_optional_presets():
+    for path in ROOT.rglob("*.py"):
+        if path.is_relative_to(ROOT / "prebuilt"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            assert not any(
+                module.startswith("my_llm.prebuilt") for module in imported_modules(node)
+            ), path
 
 
 @pytest.mark.parametrize(

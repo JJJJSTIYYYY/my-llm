@@ -6,7 +6,7 @@ from copy import deepcopy
 import pytest
 
 from my_llm import Config
-from my_llm.codec.openai.chat.prebuilt import move_tool_images_to_user_message
+from my_llm.prebuilt import move_tool_images_to_user_message
 from tests.helpers.chat_history import assert_chat_tool_sequence
 from tests.helpers.protocols import stream_events
 from tests.helpers.schema import validate_request

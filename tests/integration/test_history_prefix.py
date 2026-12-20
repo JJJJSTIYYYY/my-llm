@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from my_llm import MessageEvent, MyCodec, MyLLM, ReasoningContent, TextContent, ToolCall
-from my_llm.codec.openai.chat.prebuilt import (
+from my_llm.prebuilt import (
     chat_semantic_loss_hook,
     move_tool_images_to_user_message,
     reasoning_content_feedback,

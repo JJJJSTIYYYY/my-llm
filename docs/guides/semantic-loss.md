@@ -75,8 +75,10 @@ hook 可以原地修改、抛错、
 
 ## Chat 预设 hook
 
-Chat Completions 的 `prebuilt` 目录提供统一入口 `chat_semantic_loss_hook`，依次调用
+`my_llm.prebuilt` 提供 Chat Completions 的统一入口 `chat_semantic_loss_hook`，依次调用
 `reasoning_content_feedback` 与 `move_tool_images_to_user_message`；两者也可以单独导入。
+实现统一位于 `my_llm.prebuilt.hooks.openai_chat`；可从该协议包导入，
+也可继续使用 `my_llm.prebuilt` 的公开导出。
 
 `reasoning_content_feedback` 在原生 `feedback_item` 无法回放时，将对应 assistant 消息的
 可见 `ReasoningContent.reasoning` 按顺序拼接到 Chat `reasoning_content`。它依据 decoder
@@ -95,13 +97,13 @@ URL 图片按地址计算，Base64 图片按编码数据及媒体类型计算，
 
 | 上游目标 | 导入位置 | 图片支持 |
 | --- | --- | --- |
-| Chat Completions | `my_llm.codec.openai.chat.prebuilt` | URL、Base64 |
+| Chat Completions | `my_llm.prebuilt.hooks.openai_chat`（也从 `my_llm.prebuilt` 导出） | URL、Base64 |
 
 选择与上游目标匹配的 hook，最外层仍可使用 Anthropic 或 Responses 等协议：
 
 ```python
 from my_llm import MyLLM
-from my_llm.codec.openai.chat.prebuilt import chat_semantic_loss_hook
+from my_llm.prebuilt import chat_semantic_loss_hook
 
 llm = MyLLM(
     provider=provider,  # 已配置为 openai_chat 上游。
@@ -117,6 +119,9 @@ llm = MyLLM(
 并显式选择 `semantic_loss_protocol="hook"`。预设不会自动注册或被请求链路直接调用，
 默认 `raise` 策略不变。请求阶段通过 `SemanticLossContext.profile` 提供解析后的 Profile，
 启用缓存时还提供 `SemanticLossContext.message_cache`；处理器不需要绑定 `MyLLM` 实例。
+
+供应商目录的 `BaseProvider.create_llm()` 会为 Chat 实例显式设置这个组合 hook；
+该工厂的固定设置见[供应商与模型预设](../reference/prebuilt.md#创建-myllm-并调用)。
 
 处理器依据解析后的 `supports_vision` 决定是否发送图片，包含模型声明、协议默认值与
 `omit` 的结果。支持时搬移可表示的图片；模型不支持图片或协议无法表示该图片时，

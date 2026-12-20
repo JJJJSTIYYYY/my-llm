@@ -45,6 +45,10 @@ src/my_llm/
 │   ├── validation.py           # 结构校验与公开完整流边界
 │   └── history.py              # 工具调用关联与历史归一化
 ├── profile/                    # 配置分层、声明分类、校验及实例快照
+├── prebuilt/                   # 可选 Chat hooks 与供应商/模型配置目录
+│   ├── hooks/                  # 按目标协议组织的补偿实现
+│   │   └── openai_chat/        # Chat 推理回传、工具结果图片及请求/缓存辅助
+│   └── provider/               # 来自 Alira 的目录、注册及 MyLLM 配置工厂
 ├── runtime/                    # 响应流与每次调用的状态
 │   ├── message_stream.py       # 公开异步流与关闭回调
 │   └── state.py                # 本次请求的块累积、事件与终态
@@ -93,6 +97,14 @@ Encoder / Decoder 的完整调用流程仍集中在所属类中。初始化文�
 继续提供同一组协议模型。MyLLM 执行编排位于顶层 my_llm.py；
 基础契约在 basic，通用工具在 utils，缓存实现在 cache，响应流状态在 runtime。
 迁移后的内部路径不保留转发文件。
+
+`prebuilt` 是配置与显式补偿的入口，依赖 Profile、MyLLM 和所需的协议渲染能力；
+Codec 主链路不导入预设。供应商目录注册表按名称保存独立配置快照，与协议工厂注册表分开。
+这一可选扩展层可以按协议选择配置和 hook；共享运行时与翻译主链路继续保持协议中立。
+预设也不创建 SDK 客户端，SDK 执行仍由 Transport 所有。
+目录读取与登记复制配置；get_profile / get_model 返回该目录实例持有的对象。
+create_llm 沿用迁入的固定运行设置，业务执行仍进入 MyLLM.generate；
+这些设置与显式构造的区别见[预设使用指南](../reference/prebuilt.md)。
 
 ## 请求与返回路径
 

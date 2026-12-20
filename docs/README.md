@@ -10,6 +10,7 @@
 
 - [API 使用指南](reference/api.md)：调用参数、返回值、流式消费、工具回合、消息缓存和独立翻译。
 - [配置参考](reference/configuration.md)：连接与模型 Profile、覆盖规则、能力声明和参数路径。
+- [供应商与模型预设](reference/prebuilt.md)：内置目录、模型选择、自定义注册和 Chat hook 导入。
 - [直接使用中间协议](guides/middleware-io.md)：类型化消息、工具结果、公开事件和保存后的流翻译。
 - [语义损失处理](guides/semantic-loss.md)：支持边界、默认错误、忽略策略和双向 hook。
 - [SenseNova 接入](guides/sensenova.md)：用现有 Profile 配置三种上游接口。

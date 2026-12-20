@@ -6,10 +6,10 @@ from weakref import WeakSet
 
 from my_llm.basic.semantic_loss import SemanticLossContext, SemanticLossGroup
 from my_llm.codec.openai.chat.decoding.content import render_content
-from my_llm.codec.openai.chat.prebuilt.shared import publish_messages, request_messages
 from my_llm.codec.shared.capabilities import supports_content
 from my_llm.codec.shared.conversion import uri_source
 from my_llm.middleware.models import ImageContent
+from my_llm.prebuilt.hooks.openai_chat.shared import publish_messages, request_messages
 from my_llm.utils.data import read
 
 
@@ -119,7 +119,7 @@ def move_tool_images_to_user_message(
     Example:
         Enable image compensation on an existing Chat-backed instance::
 
-            from my_llm.codec.openai.chat.prebuilt import move_tool_images_to_user_message
+            from my_llm.prebuilt import move_tool_images_to_user_message
 
             llm.set_semantic_loss_policy(
                 semantic_loss_protocol="hook",

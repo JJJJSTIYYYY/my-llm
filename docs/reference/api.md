@@ -522,6 +522,13 @@ Provider 与 Model 均为可变的、仅限关键字参数的 dataclass；用 `d
 将 omit 对象递归转为 `"omit"` 字符串；保留未设置的 None，不解析继承配置。
 字典格式、协议上下文、所有权和异常规则统一见[从字典程序化重建](configuration.md#从字典程序化重建)。
 
+### 供应商与模型预设
+
+`my_llm.prebuilt` 导出 BaseProvider、内置供应商目录和可选 Chat hooks。
+通过 `BaseProvider.get(name)` 选择目录，再取得 ProviderProfile / ModelProfile 传给 MyLLM；
+也可使用 `create_llm(model_id)` 创建使用固定中间协议、损失策略和缓存设置的实例。
+目录注册、复制边界和工厂设置见[供应商与模型预设](prebuilt.md)。
+
 ### `OverridableProfile`
 
 Provider 与 Model 共享以下覆盖项，均默认 `None`，表示继承：
@@ -639,7 +646,7 @@ Chat 上游将同一 assistant 的工具结果按到达顺序集中到其 `tool_
 请求 hook 可以异步执行，准备阶段会等待其完成；离线转换与输出 hook 仍为同步函数，
 具体值和示例见[语义损失指南](../guides/semantic-loss.md)。
 
-Chat 提供 `prebuilt.chat_semantic_loss_hook`，统一调用 `reasoning_content_feedback` 和
+`my_llm.prebuilt.chat_semantic_loss_hook` 统一调用 `reasoning_content_feedback` 和
 `move_tool_images_to_user_message`，三者均可显式导入。推理预设将无法回放的原生反馈降级为
 对应消息的可见推理；图片预设在工具结果原位置写入稳定图片 ID，并在每个连续 tool 块
 之后插入一条 user 消息，用同一 ID 引用该块的图片，保持工具结果连续且位于原有后续消息之前。
